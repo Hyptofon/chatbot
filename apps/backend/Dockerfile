@@ -20,7 +20,7 @@ WORKDIR /app
 # Copy binary
 COPY --from=builder /app/server .
 
-# Create data directory for SQLite
+# Create data directory for uploaded documents
 RUN mkdir -p /app/data
 
 EXPOSE 8280

@@ -1,25 +1,32 @@
 # AI Chatbot
 
-Minimal full-page RAG chatbot with password-protected `/admin` panel.
+Minimal full-page RAG chatbot with password-protected `/admin` panel, PostgreSQL (`pgvector`), and Go in-memory TTL response cache.
 
 ## Structure
 
 - `src/pages/index.astro` — Full-page chatbot interface (`src/components/Chat/ChatApp.tsx`)
 - `src/pages/admin.astro` — Admin panel (`src/components/Admin/AdminPanel.tsx`) at `/admin`
-- `apps/backend/` — Go RAG backend (Qdrant + OpenRouter + SQLite + JWT password auth)
+- `apps/backend/` — Go RAG backend (PostgreSQL + `pgvector` + OpenRouter + in-memory cache + JWT password auth)
 
 ## Local Development
 
-### Backend
+### 1. Database (PostgreSQL + pgvector)
+
+```bash
+cd apps/backend
+docker compose up -d postgres
+```
+
+### 2. Backend
 
 ```bash
 cd apps/backend
 cp .env.example .env
-# Set OPENROUTER_API_KEY, QDRANT_URL, JWT_SECRET, and ADMIN_PASSWORD
+# Set OPENROUTER_API_KEY, DATABASE_URL, JWT_SECRET, and ADMIN_PASSWORD
 go run ./cmd/api
 ```
 
-### Frontend
+### 3. Frontend
 
 ```bash
 npm install
