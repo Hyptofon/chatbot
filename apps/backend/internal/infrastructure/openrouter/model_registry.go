@@ -22,7 +22,6 @@ const (
 	minRateCooldown      = 5 * time.Second
 	maxRateCooldown      = 300 * time.Second
 	defaultTransientCool = 15 * time.Second
-	defaultVisionModel   = "meta-llama/llama-3.2-11b-vision-instruct:free"
 )
 
 // PricingTier classifies a model's cost tier on OpenRouter.
@@ -394,24 +393,6 @@ func CuratedFreeModels() []ModelInfo {
 			CanonicalURL:                 "https://openrouter.ai/meta-llama/llama-3.3-70b-instruct:free",
 			Pricing:                      ModelPricing{Prompt: 0, Completion: 0},
 			SupportsVision:               false,
-			SupportsText:                 true,
-			SupportsInteractiveStreaming: true,
-			AvailabilityState:            AvailabilityUnverified,
-			IsFree:                       true,
-			PricingTier:                  PricingFree,
-			PricingVerified:              false,
-		},
-		{
-			ID:                           defaultVisionModel,
-			Name:                         "Meta Llama 3.2 11B Vision Instruct (Free)",
-			Provider:                     "meta-llama",
-			Description:                  "Multimodal text and image understanding model ($0.00)",
-			ContextLength:                131072,
-			InputModalities:              []string{"text", "image"},
-			OutputModalities:             []string{"text"},
-			CanonicalURL:                 "https://openrouter.ai/" + defaultVisionModel,
-			Pricing:                      ModelPricing{Prompt: 0, Completion: 0},
-			SupportsVision:               true,
 			SupportsText:                 true,
 			SupportsInteractiveStreaming: true,
 			AvailabilityState:            AvailabilityUnverified,

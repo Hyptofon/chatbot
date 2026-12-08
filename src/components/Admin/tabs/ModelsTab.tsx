@@ -156,23 +156,6 @@ export function ModelsTab() {
     }
   };
 
-  const handleSetVisionModel = async (model: OpenRouterModelInfo) => {
-    if (!model.supports_vision || savingId) return;
-    setSavingId(model.id);
-    try {
-      const updated = await saveAdminModelSelection({
-        selection_mode: data?.selection_mode ?? "auto_free",
-        vision_model_id: model.id,
-      });
-      setData(updated);
-      toast.success(`Vision-модель для розпізнавання документів: ${model.name}`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося призначити Vision-модель");
-    } finally {
-      setSavingId(null);
-    }
-  };
-
   const models = data?.models ?? [];
   const resolvedActiveId = data?.resolved_active_model_id || data?.active_model_id || "";
 
@@ -240,7 +223,6 @@ export function ModelsTab() {
   if (loading) return <TabLoader />;
 
   const activeMeta = getAvailabilityMeta(data?.active_model?.availability_state, "uk");
-  const visionMeta = getAvailabilityMeta(data?.vision_model?.availability_state, "uk");
 
   return (
     <div className="space-y-6">
@@ -283,9 +265,9 @@ export function ModelsTab() {
         </div>
       </AnimatedSection>
 
-      {/* Active Chat + Vision Status Summary Cards */}
-      <AnimatedSection i={0.5} className="grid gap-4 md:grid-cols-2">
-        <GlassCard title="Активна чат-модель" icon={Cpu}>
+      {/* Active Model Status Summary Card */}
+      <AnimatedSection i={0.5}>
+        <GlassCard title="Активна модель" icon={Cpu}>
           <div className="space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
@@ -298,7 +280,7 @@ export function ModelsTab() {
                 <Badge color={activeMeta.tone}>{activeMeta.label}</Badge>
                 {data?.active_model?.supports_vision ? (
                   <Badge color="purple">
-                    <Eye size={11} className="mr-1" /> Vision
+                    <Eye size={11} className="mr-1" /> Може бачити (Vision)
                   </Badge>
                 ) : (
                   <Badge color="gray">
@@ -328,42 +310,6 @@ export function ModelsTab() {
                 >
                   <Activity size={13} className={probingId === resolvedActiveId ? "animate-pulse" : ""} />
                   {probingId === resolvedActiveId ? "Перевірка..." : "Перевірити активність"}
-                </button>
-              )}
-            </div>
-          </div>
-        </GlassCard>
-
-        <GlassCard title="Vision-модель (PDF / зображення)" icon={Eye}>
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-foreground">
-                  {data?.vision_model?.name ?? data?.vision_model_id ?? "Автовибір Vision-моделі"}
-                </div>
-                <div className="truncate font-mono text-xs text-muted-foreground">
-                  {data?.vision_model_id || "Авто (безкоштовна Vision)"}
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {data?.vision_model && <Badge color={visionMeta.tone}>{visionMeta.label}</Badge>}
-                <Badge color="purple">
-                  <Eye size={11} className="mr-1" /> OCR / Multimodal
-                </Badge>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
-              <span>Використовується для розпізнавання сканованих PDF без Tesseract</span>
-              {data?.vision_model_id && (
-                <button
-                  type="button"
-                  onClick={() => void handleProbe(data.vision_model_id)}
-                  disabled={probingId === data.vision_model_id}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted transition cursor-pointer"
-                >
-                  <Activity size={13} className={probingId === data.vision_model_id ? "animate-pulse" : ""} />
-                  {probingId === data.vision_model_id ? "Перевірка..." : "Перевірити Vision"}
                 </button>
               )}
             </div>
@@ -563,7 +509,6 @@ export function ModelsTab() {
             ) : (
               pageModels.map((model) => {
                 const isActive = model.id === resolvedActiveId;
-                const isVisionSelected = model.id === data?.vision_model_id;
                 const isFav = favorites.includes(model.id);
                 const avail = getAvailabilityMeta(model.availability_state, "uk");
                 const selectable = isModelSelectable(model);
@@ -581,7 +526,6 @@ export function ModelsTab() {
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-foreground">{model.name}</span>
                         {isActive && <Badge color="blue">Активна</Badge>}
-                        {isVisionSelected && <Badge color="purple">OCR Vision</Badge>}
                       </div>
                       <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{model.id}</div>
                     </td>
@@ -642,23 +586,6 @@ export function ModelsTab() {
                         >
                           {probingId === model.id ? "..." : "Перевірити"}
                         </button>
-
-                        {model.supports_vision && (
-                          <button
-                            type="button"
-                            onClick={() => void handleSetVisionModel(model)}
-                            disabled={savingId !== null || !selectable}
-                            title="Призначити для розпізнавання зображень та PDF"
-                            className={cn(
-                              "rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer disabled:opacity-40",
-                              isVisionSelected
-                                ? "border-purple-500/50 bg-purple-500/15 text-purple-400"
-                                : "border-border bg-background text-foreground hover:bg-muted"
-                            )}
-                          >
-                            Vision
-                          </button>
-                        )}
 
                         <button
                           type="button"

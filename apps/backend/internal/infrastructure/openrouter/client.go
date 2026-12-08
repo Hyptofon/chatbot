@@ -50,7 +50,7 @@ func NewClient(apiKey string) *Client {
 		apiKey:        apiKey,
 		selectionMode: SelectionModeAutoFree,
 		model:         defaultModel,
-		visionModel:   defaultVisionModel,
+		visionModel:   "",
 		httpClient:    httpClient,
 		health:        health,
 		registry:      NewModelRegistry(apiKey, &http.Client{Timeout: 10 * time.Second}, health),
@@ -123,6 +123,11 @@ func (c *Client) ResolveEffectiveModel(ctx context.Context, requiresVision bool)
 	if requiresVision {
 		if vision != "" {
 			if info, err := c.registry.ResolveModel(ctx, SelectionModeExplicit, vision, true); err == nil {
+				return info.ID, nil
+			}
+		}
+		if mode == SelectionModeExplicit && explicit != "" {
+			if info, err := c.registry.ResolveModel(ctx, SelectionModeExplicit, explicit, true); err == nil {
 				return info.ID, nil
 			}
 		}
