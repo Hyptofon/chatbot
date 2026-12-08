@@ -502,46 +502,14 @@ func (c *Client) GenerateJSON(ctx context.Context, prompt string, result any) er
 		ResponseFormat: &orFormat{Type: "json_object"},
 	}
 
-	jsonData, err := json.Marshal(reqBody)
+	rawJSON, err := c.executeMultimodalRequest(ctx, modelID, reqBody)
+	if err != nil && strings.Contains(err.Error(), "error 400") {
+		reqBody.ResponseFormat = nil
+		rawJSON, err = c.executeMultimodalRequest(ctx, modelID, reqBody)
+	}
 	if err != nil {
 		return err
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.chatEndpoint, bytes.NewBuffer(jsonData))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	req.Header.Set("X-Title", "AI Chatbot")
-
-	started := time.Now()
-	resp, err := c.doWithRetry(ctx, req, modelID, 3)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return c.recordHTTPError(modelID, resp.StatusCode, resp.Header, body)
-	}
-
-	var orResp orResponse
-	if err := json.NewDecoder(resp.Body).Decode(&orResp); err != nil {
-		return err
-	}
-	if orResp.Error != nil {
-		c.health.RecordTransientFailure(modelID, fmt.Sprintf("%v", orResp.Error.Code), orResp.Error.Message, 15*time.Second, time.Now())
-		return fmt.Errorf("openrouter error %v: %s", orResp.Error.Code, orResp.Error.Message)
-	}
-
-	if len(orResp.Choices) == 0 {
-		return fmt.Errorf("openrouter returned empty response")
-	}
-
-	c.health.RecordSuccess(modelID, time.Now(), float64(time.Since(started).Milliseconds()))
-	rawJSON := orResp.Choices[0].Message.Content
 	return utils.SafeJSONUnmarshal([]byte(rawJSON), result)
 }
 
@@ -593,12 +561,9 @@ func (c *Client) ExtractPDFText(ctx context.Context, filename string, pdfBytes [
 		return "", fmt.Errorf("empty PDF file")
 	}
 
-	targetModel, err := c.ResolveEffectiveModel(ctx, true)
+	targetModel, err := c.ResolveEffectiveModel(ctx, false)
 	if err != nil {
-		targetModel, err = c.ResolveEffectiveModel(ctx, false)
-		if err != nil {
-			return "", err
-		}
+		return "", err
 	}
 
 	if strings.TrimSpace(filename) == "" {

@@ -67,21 +67,76 @@ func (c *Chunker) Chunk(documentID, documentName, docType, language, text string
 }
 
 // splitParagraphs splits text on blank lines ("\n\n"), trims whitespace,
-// and removes empty segments.
+// removes empty segments, and subdivides oversized blocks (> TargetChunkChars)
+// along line boundaries (preserving markdown table headers across splits).
 func splitParagraphs(text string) []string {
 	raw := strings.Split(text, "\n\n")
 	var out []string
 	for _, p := range raw {
 		p = strings.TrimFunc(p, unicode.IsSpace)
-		if p != "" {
-			out = append(out, p)
+		if p == "" {
+			continue
 		}
+		if len(p) <= TargetChunkChars {
+			out = append(out, p)
+			continue
+		}
+		out = append(out, splitOversizedBlock(p, TargetChunkChars)...)
+	}
+	return out
+}
+
+func splitOversizedBlock(block string, maxSize int) []string {
+	lines := strings.Split(block, "\n")
+	if len(lines) <= 1 {
+		return splitByRunes(block, maxSize)
+	}
+
+	var tableHeader string
+	if len(lines) >= 2 && strings.HasPrefix(strings.TrimSpace(lines[0]), "|") && strings.Contains(lines[1], "---") {
+		tableHeader = lines[0] + "\n" + lines[1]
+	}
+
+	var parts []string
+	var cur strings.Builder
+	for _, line := range lines {
+		line = strings.TrimRight(line, " \t")
+		if cur.Len()+len(line)+1 > maxSize && cur.Len() > 0 {
+			parts = append(parts, strings.TrimSpace(cur.String()))
+			cur.Reset()
+			if tableHeader != "" && strings.HasPrefix(strings.TrimSpace(line), "|") {
+				cur.WriteString(tableHeader)
+			}
+		}
+		if cur.Len() > 0 {
+			cur.WriteByte('\n')
+		}
+		cur.WriteString(line)
+	}
+	if cur.Len() > 0 {
+		parts = append(parts, strings.TrimSpace(cur.String()))
+	}
+	return parts
+}
+
+func splitByRunes(s string, maxSize int) []string {
+	runes := []rune(s)
+	if len(runes) <= maxSize {
+		return []string{s}
+	}
+	var out []string
+	for i := 0; i < len(runes); i += maxSize {
+		end := i + maxSize
+		if end > len(runes) {
+			end = len(runes)
+		}
+		out = append(out, strings.TrimSpace(string(runes[i:end])))
 	}
 	return out
 }
 
 // buildChunks accumulates paragraphs into chunks up to targetSize bytes,
-// prepending an overlap window from the previous chunk to maintain context.
+// prepending an overlap window from the previous chunk cleanly on UTF-8 rune boundaries.
 func buildChunks(paragraphs []string, targetSize, overlapSize int) []string {
 	var chunks []string
 	var current strings.Builder
@@ -95,12 +150,15 @@ func buildChunks(paragraphs []string, targetSize, overlapSize int) []string {
 	for _, para := range paragraphs {
 		if current.Len()+len(para)+2 > targetSize && current.Len() > 0 {
 			flush()
-			overlap := current.String()
-			if len(overlap) > overlapSize {
-				overlap = overlap[len(overlap)-overlapSize:]
+			overlapRunes := []rune(current.String())
+			overlap := ""
+			if len(overlapRunes) > overlapSize {
+				overlap = string(overlapRunes[len(overlapRunes)-overlapSize:])
 				if idx := strings.Index(overlap, " "); idx >= 0 {
 					overlap = overlap[idx+1:]
 				}
+			} else {
+				overlap = string(overlapRunes)
 			}
 			current.Reset()
 			current.WriteString(overlap)

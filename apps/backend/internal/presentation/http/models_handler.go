@@ -46,18 +46,16 @@ func LoadPersistedSelection(ctx context.Context, settingsRepo *postgres.AdminSet
 	}
 	modeStr, _ := settingsRepo.Get(ctx, settingSelectionMode)
 	activeID, _ := settingsRepo.Get(ctx, settingActiveModel)
-	visionID, _ := settingsRepo.Get(ctx, settingVisionModel)
 
 	mode := openrouter.SelectionModeAutoFree
 	if modeStr == string(openrouter.SelectionModeExplicit) {
 		mode = openrouter.SelectionModeExplicit
 	}
-	if modeStr != "" || activeID != "" || visionID != "" {
-		orClient.SetSelectionConfig(mode, activeID, visionID)
+	if modeStr != "" || activeID != "" {
+		orClient.SetSelectionConfig(mode, activeID, "")
 		slog.Info("Restored OpenRouter model selection",
 			"mode", mode,
 			"active_model", activeID,
-			"vision_model", visionID,
 		)
 	}
 }

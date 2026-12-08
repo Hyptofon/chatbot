@@ -116,6 +116,30 @@ func TestChunk_DeterministicIDs(t *testing.T) {
 	}
 }
 
+func TestChunk_SplitsOversizedTablePreservingHeaders(t *testing.T) {
+	c := NewChunker()
+	var sb strings.Builder
+	sb.WriteString("| Код | Назва компонента | Кредити |\n|---|---|---|\n")
+	for i := 1; i <= 60; i++ {
+		sb.WriteString("| 05.")
+		sb.WriteString(strings.Repeat("Дисципліна_тест_", 3))
+		sb.WriteString(" | 5 |\n")
+	}
+
+	chunks := c.Chunk("doc-tbl", "curriculum.pdf", "syllabus", "uk", sb.String())
+	if len(chunks) < 2 {
+		t.Fatalf("expected oversized table to split into multiple chunks, got %d", len(chunks))
+	}
+	for i, ch := range chunks {
+		if len(ch.Text) > TargetChunkChars+OverlapChars+300 {
+			t.Errorf("chunk %d unexpectedly oversized: %d bytes", i, len(ch.Text))
+		}
+		if !strings.Contains(ch.Text, "| Код | Назва компонента | Кредити |") {
+			t.Errorf("chunk %d missing preserved table header", i)
+		}
+	}
+}
+
 // PageNumbers tests that the chunk page numbers are correct.
 func TestChunk_PageNumbers(t *testing.T) {
 	c := NewChunker()
