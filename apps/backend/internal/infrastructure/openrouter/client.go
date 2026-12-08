@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"university-chatbot/backend/internal/domain"
 	"university-chatbot/backend/internal/infrastructure/utils"
 )
@@ -582,9 +584,10 @@ func (c *Client) CompleteVision(ctx context.Context, modelID, prompt string, ima
 }
 
 // ExtractPDFText sends a PDF document directly to OpenRouter using the multimodal
-// "file" content block (no local pdftoppm/tesseract needed). If OpenRouter's default
-// engine returns HTTP 402 (e.g. mistral-ocr on a $0 balance), it retries with the
-// free "cloudflare-ai" file-parser engine.
+// "file" content block (no local pdftoppm/tesseract needed). Multi-page PDFs (>4 pages)
+// are split in memory into 4-page batches via pdfcpu so long tables/curricula are never truncated.
+// If OpenRouter's default engine returns HTTP 402 (e.g. mistral-ocr on a $0 balance), it retries
+// with the free "cloudflare-ai" file-parser engine.
 func (c *Client) ExtractPDFText(ctx context.Context, filename string, pdfBytes []byte) (string, error) {
 	if len(pdfBytes) == 0 {
 		return "", fmt.Errorf("empty PDF file")
@@ -601,12 +604,75 @@ func (c *Client) ExtractPDFText(ctx context.Context, filename string, pdfBytes [
 	if strings.TrimSpace(filename) == "" {
 		filename = "document.pdf"
 	}
+
+	batches := splitPDFIntoPageBatches(ctx, pdfBytes, 4)
+	if len(batches) <= 1 {
+		return c.extractPDFBatch(ctx, targetModel, filename, pdfBytes)
+	}
+
+	var combined strings.Builder
+	for i, batch := range batches {
+		partName := fmt.Sprintf("%s#p%d-%d", filename, batch.startPage, batch.endPage)
+		text, bErr := c.extractPDFBatch(ctx, targetModel, partName, batch.bytes)
+		if bErr != nil {
+			return "", fmt.Errorf("pages %d-%d: %w", batch.startPage, batch.endPage, bErr)
+		}
+		if strings.TrimSpace(text) != "" {
+			if combined.Len() > 0 {
+				combined.WriteString("\n\n")
+			}
+			combined.WriteString(strings.TrimSpace(text))
+		}
+		slog.Info("Extracted PDF page batch", "filename", filename, "batch", i+1, "total_batches", len(batches), "pages", fmt.Sprintf("%d-%d", batch.startPage, batch.endPage), "chars", len(text))
+	}
+	return combined.String(), nil
+}
+
+type pdfPageBatch struct {
+	startPage int
+	endPage   int
+	bytes     []byte
+}
+
+func splitPDFIntoPageBatches(ctx context.Context, pdfBytes []byte, batchSize int) []pdfPageBatch {
+	if batchSize <= 0 {
+		batchSize = 4
+	}
+	conf := model.NewDefaultConfiguration()
+	conf.ValidationMode = model.ValidationRelaxed
+
+	pageCount, err := api.PageCount(ctx, bytes.NewReader(pdfBytes), conf)
+	if err != nil || pageCount <= batchSize {
+		return nil
+	}
+
+	var batches []pdfPageBatch
+	for start := 1; start <= pageCount; start += batchSize {
+		end := start + batchSize - 1
+		if end > pageCount {
+			end = pageCount
+		}
+		var buf bytes.Buffer
+		sel := []string{fmt.Sprintf("%d-%d", start, end)}
+		if trimErr := api.Trim(ctx, bytes.NewReader(pdfBytes), &buf, sel, conf); trimErr != nil || buf.Len() == 0 {
+			return nil
+		}
+		batches = append(batches, pdfPageBatch{
+			startPage: start,
+			endPage:   end,
+			bytes:     buf.Bytes(),
+		})
+	}
+	return batches
+}
+
+func (c *Client) extractPDFBatch(ctx context.Context, targetModel, filename string, pdfBytes []byte) (string, error) {
 	dataURL := "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(pdfBytes)
 
 	parts := []orContentPart{
 		{
 			Type: "text",
-			Text: "Extract and transcribe all readable text from this PDF document accurately in the original language, preserving headings and tables cleanly. Return only the extracted text without extra commentary.",
+			Text: domain.PDFExtractionPrompt,
 		},
 		{
 			Type: "file",
@@ -622,7 +688,7 @@ func (c *Client) ExtractPDFText(ctx context.Context, filename string, pdfBytes [
 		Messages: []orMessage{
 			{Role: "user", Content: parts},
 		},
-		MaxTokens: 8192,
+		MaxTokens: 16384,
 	}
 
 	text, err := c.executeMultimodalRequest(ctx, targetModel, reqBody)
