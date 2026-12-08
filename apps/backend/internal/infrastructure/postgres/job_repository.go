@@ -1,4 +1,4 @@
-package sqlite
+package postgres
 
 import (
 	"context"
@@ -10,30 +10,29 @@ import (
 	"university-chatbot/backend/internal/domain"
 )
 
-// ErrJobNotFound is returned when a job ID does not exist in the upload_jobs table.
+// ErrJobNotFound is returned when a job ID does not exist in upload_jobs.
 var ErrJobNotFound = errors.New("job not found")
 
-// JobRepository manages the "upload_jobs" table which tracks the progress
-// of asynchronous document indexing pipelines.
+// JobRepository manages the "upload_jobs" table in PostgreSQL.
 type JobRepository struct {
 	db *sql.DB
 }
 
-// NewJobRepository creates a new JobRepository backed by the given SQLite connection.
+// NewJobRepository creates a new JobRepository.
 func NewJobRepository(db *sql.DB) *JobRepository {
 	return &JobRepository{db: db}
 }
 
-// CreateJob inserts a new upload job. Sets both CreatedAt and UpdatedAt to UTC now.
-// Returns a wrapped error on failure.
+// CreateJob inserts a new upload job.
 func (r *JobRepository) CreateJob(ctx context.Context, job *domain.UploadJob) error {
-	query := `INSERT INTO upload_jobs (id, filename, status, error, progress, current_step, chunks_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	query := `INSERT INTO upload_jobs (id, filename, status, error, progress, current_step, chunks_count, created_at, updated_at)
+	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
 
 	now := time.Now().UTC()
 	job.CreatedAt = now
 	job.UpdatedAt = now
 
-	_, err := r.db.ExecContext(ctx, query, job.ID, job.Filename, job.Status, job.Error,
+	_, err := r.db.ExecContext(ctx, query, job.ID, job.Filename, string(job.Status), job.Error,
 		job.Progress, job.CurrentStep, job.ChunksCount, job.CreatedAt, job.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("create job: %w", err)
@@ -41,16 +40,26 @@ func (r *JobRepository) CreateJob(ctx context.Context, job *domain.UploadJob) er
 	return nil
 }
 
-// UpsertJob inserts or replaces an upload job record.
-// Used when re-indexing an existing document (the job ID already exists).
+// UpsertJob inserts or updates an upload job record.
 func (r *JobRepository) UpsertJob(ctx context.Context, job *domain.UploadJob) error {
-	query := `INSERT OR REPLACE INTO upload_jobs (id, filename, status, error, progress, current_step, chunks_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	query := `
+		INSERT INTO upload_jobs (id, filename, status, error, progress, current_step, chunks_count, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (id) DO UPDATE SET
+			filename     = EXCLUDED.filename,
+			status       = EXCLUDED.status,
+			error        = EXCLUDED.error,
+			progress     = EXCLUDED.progress,
+			current_step = EXCLUDED.current_step,
+			chunks_count = EXCLUDED.chunks_count,
+			updated_at   = EXCLUDED.updated_at
+	`
 
 	now := time.Now().UTC()
 	job.CreatedAt = now
 	job.UpdatedAt = now
 
-	_, err := r.db.ExecContext(ctx, query, job.ID, job.Filename, job.Status, job.Error,
+	_, err := r.db.ExecContext(ctx, query, job.ID, job.Filename, string(job.Status), job.Error,
 		job.Progress, job.CurrentStep, job.ChunksCount, job.CreatedAt, job.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("upsert job: %w", err)
@@ -59,8 +68,6 @@ func (r *JobRepository) UpsertJob(ctx context.Context, job *domain.UploadJob) er
 }
 
 // UpdateJobStatus sets the job's status and optional error message.
-// Automatically sets progress=100 when status==JobStatusCompleted.
-// Returns ErrJobNotFound if no row matched.
 func (r *JobRepository) UpdateJobStatus(ctx context.Context, id string, status domain.JobStatus, jobErr error) error {
 	var errStr *string
 	if jobErr != nil {
@@ -73,10 +80,17 @@ func (r *JobRepository) UpdateJobStatus(ctx context.Context, id string, status d
 		progress = 100
 	}
 
-	query := `UPDATE upload_jobs SET status = ?, error = ?, progress = CASE WHEN ? > 0 THEN ? ELSE progress END, updated_at = ? WHERE id = ?`
+	query := `
+		UPDATE upload_jobs
+		SET status = $1,
+		    error = $2,
+		    progress = CASE WHEN $3 > 0 THEN $3 ELSE progress END,
+		    updated_at = $4
+		WHERE id = $5
+	`
 	now := time.Now().UTC()
 
-	res, err := r.db.ExecContext(ctx, query, status, errStr, progress, progress, now, id)
+	res, err := r.db.ExecContext(ctx, query, string(status), errStr, progress, now, id)
 	if err != nil {
 		return fmt.Errorf("update job: %w", err)
 	}
@@ -88,10 +102,9 @@ func (r *JobRepository) UpdateJobStatus(ctx context.Context, id string, status d
 	return nil
 }
 
-// UpdateProgress sets the progress percentage (0–100) and the human-readable
-// current_step description. Returns ErrJobNotFound if no row matched.
+// UpdateProgress sets the progress percentage (0–100) and current_step description.
 func (r *JobRepository) UpdateProgress(ctx context.Context, id string, progress int, step string) error {
-	query := `UPDATE upload_jobs SET progress = ?, current_step = ?, updated_at = ? WHERE id = ?`
+	query := `UPDATE upload_jobs SET progress = $1, current_step = $2, updated_at = $3 WHERE id = $4`
 	now := time.Now().UTC()
 
 	res, err := r.db.ExecContext(ctx, query, progress, step, now, id)
@@ -108,25 +121,23 @@ func (r *JobRepository) UpdateProgress(ctx context.Context, id string, progress 
 
 // UpdateChunksCount updates the chunks_count column for a job.
 func (r *JobRepository) UpdateChunksCount(ctx context.Context, id string, count int) error {
-	query := `UPDATE upload_jobs SET chunks_count = ?, updated_at = ? WHERE id = ?`
-	now := time.Now().UTC()
-
-	_, err := r.db.ExecContext(ctx, query, count, now, id)
+	query := `UPDATE upload_jobs SET chunks_count = $1, updated_at = $2 WHERE id = $3`
+	_, err := r.db.ExecContext(ctx, query, count, time.Now().UTC(), id)
 	return err
 }
 
 // GetJob retrieves an upload job by ID.
-// Returns ErrJobNotFound if the job does not exist.
 func (r *JobRepository) GetJob(ctx context.Context, id string) (*domain.UploadJob, error) {
-	query := `SELECT filename, status, error, progress, current_step, chunks_count, created_at, updated_at FROM upload_jobs WHERE id = ?`
+	query := `SELECT filename, status, error, progress, current_step, chunks_count, created_at, updated_at FROM upload_jobs WHERE id = $1`
 
 	var job domain.UploadJob
 	job.ID = id
+	var statusStr string
 	var errStr sql.NullString
 
 	err := r.db.QueryRowContext(ctx, query, id).Scan(
 		&job.Filename,
-		&job.Status,
+		&statusStr,
 		&errStr,
 		&job.Progress,
 		&job.CurrentStep,
@@ -141,9 +152,11 @@ func (r *JobRepository) GetJob(ctx context.Context, id string) (*domain.UploadJo
 		return nil, fmt.Errorf("get job: %w", err)
 	}
 
+	job.Status = domain.JobStatus(statusStr)
 	if errStr.Valid {
 		job.Error = errStr.String
 	}
 
 	return &job, nil
 }
+

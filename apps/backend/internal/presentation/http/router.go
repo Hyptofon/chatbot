@@ -12,8 +12,8 @@ import (
 	"university-chatbot/backend/internal/domain"
 	"university-chatbot/backend/internal/infrastructure/auth"
 	_ "university-chatbot/backend/internal/infrastructure/metrics"
+	"university-chatbot/backend/internal/infrastructure/postgres"
 	"university-chatbot/backend/internal/infrastructure/security"
-	"university-chatbot/backend/internal/infrastructure/sqlite"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -32,7 +32,7 @@ type RouterDeps struct {
 	JWTService       *auth.JWTService
 	AllowedOrigins   []string
 	DB               *sql.DB
-	AdminSettings    *sqlite.AdminSettingsRepo
+	AdminSettings    *postgres.AdminSettingsRepo
 	MetricsToken     string
 	HealthChecks     map[string]func(context.Context) error
 }

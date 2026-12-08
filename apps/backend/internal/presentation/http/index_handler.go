@@ -19,7 +19,7 @@ import (
 	"university-chatbot/backend/internal/infrastructure/chunker"
 	"university-chatbot/backend/internal/infrastructure/openrouter"
 	"university-chatbot/backend/internal/infrastructure/parser"
-	"university-chatbot/backend/internal/infrastructure/sqlite"
+	"university-chatbot/backend/internal/infrastructure/postgres"
 )
 
 // IndexHandler manages document indexing pipelines for both the admin web UI
@@ -28,7 +28,7 @@ import (
 //  2. LLM-powered metadata extraction (doc_type, language, summary)
 //  3. Text chunking via chunker.Chunker
 //  4. Vector embedding and upsert via domain.VectorStore
-//  5. Progress tracking via sqlite.JobRepository
+//  5. Progress tracking via postgres.JobRepository
 //
 // Concurrent uploads are limited by workerSem (semaphore, cap=3).
 type IndexHandler struct {
@@ -36,7 +36,7 @@ type IndexHandler struct {
 	vectorStore   domain.VectorStore            // Vector store for vector embeddings
 	chunker       *chunker.Chunker              // Chunking logic for splitting documents
 	pdfExtractor  *parser.PDFExtractor          // PDF extraction with OCR
-	jobsRepo      *sqlite.JobRepository         // Job repository for tracking upload progress
+	jobsRepo      *postgres.JobRepository       // Job repository for tracking upload progress
 	metaExtractor *openrouter.MetadataExtractor // Metadata extraction using LLM
 	documentRepo  domain.DocumentRepo           // Document repository for storing document metadata
 	auditRepo     domain.AuditRepo              // Audit repository for storing audit logs
@@ -44,7 +44,7 @@ type IndexHandler struct {
 }
 
 // NewIndexHandlerFull constructs the handler with DB dependencies for the web UI.
-func NewIndexHandlerFull(ctx context.Context, vs domain.VectorStore, c *chunker.Chunker, pe *parser.PDFExtractor, jobs *sqlite.JobRepository, me *openrouter.MetadataExtractor, docs domain.DocumentRepo, audit domain.AuditRepo) *IndexHandler {
+func NewIndexHandlerFull(ctx context.Context, vs domain.VectorStore, c *chunker.Chunker, pe *parser.PDFExtractor, jobs *postgres.JobRepository, me *openrouter.MetadataExtractor, docs domain.DocumentRepo, audit domain.AuditRepo) *IndexHandler {
 	return &IndexHandler{
 		serverCtx:     ctx,
 		vectorStore:   vs,
@@ -59,7 +59,7 @@ func NewIndexHandlerFull(ctx context.Context, vs domain.VectorStore, c *chunker.
 }
 
 // NewIndexHandler constructs the handler.
-func NewIndexHandler(vs domain.VectorStore, c *chunker.Chunker, pe *parser.PDFExtractor, jobs *sqlite.JobRepository, me *openrouter.MetadataExtractor) *IndexHandler {
+func NewIndexHandler(vs domain.VectorStore, c *chunker.Chunker, pe *parser.PDFExtractor, jobs *postgres.JobRepository, me *openrouter.MetadataExtractor) *IndexHandler {
 	return &IndexHandler{
 		vectorStore:   vs,
 		chunker:       c,
@@ -70,7 +70,7 @@ func NewIndexHandler(vs domain.VectorStore, c *chunker.Chunker, pe *parser.PDFEx
 	}
 }
 
-// IndexDocumentsFromDir reads all supported files from dir and indexes them into Qdrant.
+// IndexDocumentsFromDir reads all supported files from dir and indexes them into pgvector.
 // Supported formats: .txt, .pdf, .docx, .xlsx
 func (h *IndexHandler) IndexDocumentsFromDir(ctx context.Context, dir string) error {
 	entries, err := os.ReadDir(dir)
@@ -308,7 +308,7 @@ func (h *IndexHandler) processBackgroundUpload(jobID, originalFilename, filePath
 	_ = h.jobsRepo.UpdateProgress(context.Background(), jobID, 60, fmt.Sprintf("Generating embeddings for %d chunks...", len(chunks)))
 
 	if err := h.vectorStore.UpsertChunks(ctx, chunks); err != nil {
-		_ = h.jobsRepo.UpdateJobStatus(context.Background(), jobID, domain.JobStatusFailed, fmt.Errorf("qdrant error: %w", err))
+		_ = h.jobsRepo.UpdateJobStatus(context.Background(), jobID, domain.JobStatusFailed, fmt.Errorf("vector store error: %w", err))
 		return
 	}
 
@@ -325,10 +325,10 @@ func (h *IndexHandler) processBackgroundUpload(jobID, originalFilename, filePath
 			ChunkCount: len(chunks),
 			UploadedBy: adminEmail,
 		}); err != nil {
-			slog.Error("Failed to create document record — rolling back Qdrant chunks",
+			slog.Error("Failed to create document record — rolling back vector chunks",
 				"job_id", jobID, "filename", originalFilename, "error", err)
 			if rollbackErr := h.vectorStore.DeleteByDocumentID(context.Background(), jobID); rollbackErr != nil {
-				slog.Error("Qdrant rollback failed — orphaned chunks remain",
+				slog.Error("Vector store rollback failed — orphaned chunks remain",
 					"job_id", jobID, "rollback_error", rollbackErr)
 			}
 			_ = h.jobsRepo.UpdateJobStatus(context.Background(), jobID, domain.JobStatusFailed,
@@ -347,7 +347,7 @@ func (h *IndexHandler) GetJobStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	job, err := h.jobsRepo.GetJob(r.Context(), jobID)
-	if err == sqlite.ErrJobNotFound {
+	if err == postgres.ErrJobNotFound {
 		jsonError(w, "not_found", "job not found", http.StatusNotFound)
 		return
 	} else if err != nil {
@@ -370,7 +370,7 @@ func supportedExtList() string {
 }
 
 // HandleDeleteDocument handles DELETE /admin/documents/{document_id}.
-// Removes all chunks from the vector store and the document record from SQLite.
+// Removes all chunks from the vector store and the document record from PostgreSQL.
 func (h *IndexHandler) HandleDeleteDocument(w http.ResponseWriter, r *http.Request) {
 	documentID := chi.URLParam(r, "document_id")
 	if documentID == "" {
@@ -382,14 +382,14 @@ func (h *IndexHandler) HandleDeleteDocument(w http.ResponseWriter, r *http.Reque
 	slog.Info("Deleting document", "document_id", documentID, "admin", adminEmail)
 
 	if err := h.vectorStore.DeleteByDocumentID(r.Context(), documentID); err != nil {
-		slog.Error("Failed to delete document from Qdrant", "document_id", documentID, "error", err)
+		slog.Error("Failed to delete document from vector store", "document_id", documentID, "error", err)
 		jsonError(w, "delete_error", "Failed to delete document chunks", http.StatusInternalServerError)
 		return
 	}
 
 	if h.documentRepo != nil {
 		if err := h.documentRepo.Delete(r.Context(), documentID); err != nil {
-			slog.Warn("Document not in SQLite registry (CLI-indexed?)", "document_id", documentID)
+			slog.Warn("Document not in database registry (CLI-indexed?)", "document_id", documentID)
 		}
 	}
 

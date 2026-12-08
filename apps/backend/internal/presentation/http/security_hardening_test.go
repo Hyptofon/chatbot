@@ -4,38 +4,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
-	_ "modernc.org/sqlite"
-
 	"university-chatbot/backend/internal/infrastructure/auth"
-	"university-chatbot/backend/internal/infrastructure/sqlite"
 )
 
 func TestSecurity_PasswordLoginSuccessAndFailure(t *testing.T) {
-	f, err := os.CreateTemp("", "test-pw-*.db")
-	if err != nil {
-		t.Fatalf("failed to create temp file: %v", err)
-	}
-	dbPath := f.Name()
-	f.Close()
-	defer os.Remove(dbPath)
-
-	db, err := sqlite.InitDB(dbPath)
-	if err != nil {
-		t.Fatalf("failed to init db: %v", err)
-	}
-	defer db.Close()
-
 	jwtSvc := auth.NewJWTService("secret-key-that-is-at-least-32-bytes-long!")
-	settingsRepo := sqlite.NewAdminSettingsRepo(db)
 
 	h := NewAdminHandler(
 		jwtSvc, "super-secret-password",
 		nil, nil, nil, nil, nil, nil,
-		settingsRepo, false, "/admin/auth/refresh",
+		nil, false, "/admin/auth/refresh",
 	)
 
 	// 1. Wrong password -> 401

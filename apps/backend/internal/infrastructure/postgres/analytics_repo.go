@@ -1,4 +1,4 @@
-package sqlite
+package postgres
 
 import (
 	"context"
@@ -9,8 +9,7 @@ import (
 	"university-chatbot/backend/internal/domain"
 )
 
-// AnalyticsRepo implements domain.AnalyticsRepo using SQLite.
-// Provides synchronous record/query operations on the "queries" table.
+// AnalyticsRepo implements domain.AnalyticsRepo using PostgreSQL.
 type AnalyticsRepo struct {
 	db *sql.DB
 }
@@ -26,15 +25,11 @@ func (r *AnalyticsRepo) Record(ctx context.Context, rec domain.QueryRecord) erro
 	if lang == "" {
 		lang = string(domain.LangUk)
 	}
-	blocked := 0
-	if rec.IsBlocked {
-		blocked = 1
-	}
 
 	_, err := r.db.ExecContext(ctx,
 		`INSERT INTO queries (query_hash, query_text, language, response_ms, sources_cnt, feedback, is_blocked)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		rec.QueryHash, rec.QueryText, lang, rec.ResponseMs, rec.SourcesCnt, int(rec.Feedback), blocked,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		rec.QueryHash, rec.QueryText, lang, rec.ResponseMs, rec.SourcesCnt, int(rec.Feedback), rec.IsBlocked,
 	)
 	return err
 }
@@ -42,32 +37,31 @@ func (r *AnalyticsRepo) Record(ctx context.Context, rec domain.QueryRecord) erro
 // UpdateFeedback sets the feedback value for all queries matching the given hash.
 func (r *AnalyticsRepo) UpdateFeedback(ctx context.Context, queryHash string, fb domain.Feedback) error {
 	_, err := r.db.ExecContext(ctx,
-		`UPDATE queries SET feedback = ? WHERE query_hash = ?`,
+		`UPDATE queries SET feedback = $1 WHERE query_hash = $2`,
 		int(fb), queryHash,
 	)
 	return err
 }
 
-// Summary returns aggregate KPIs (total, blocked, feedback, avg latency)
-// for all queries in the last `days` days.
+// Summary returns aggregate KPIs for the last `days` days.
 func (r *AnalyticsRepo) Summary(ctx context.Context, days int) (*domain.AnalyticsSummary, error) {
-	since := time.Now().AddDate(0, 0, -days).Format(time.RFC3339)
+	since := time.Now().UTC().AddDate(0, 0, -days)
 
 	row := r.db.QueryRowContext(ctx, `
 		SELECT
 			COALESCE(COUNT(*), 0),
-			COALESCE(SUM(CASE WHEN is_blocked = 1 THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN feedback =  1 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN is_blocked THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN feedback = 1 THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN feedback = -1 THEN 1 ELSE 0 END), 0),
 			AVG(response_ms)
 		FROM queries
-		WHERE created_at >= ?
+		WHERE created_at >= $1
 	`, since)
 
 	s := &domain.AnalyticsSummary{}
 	var avgMs sql.NullFloat64
 	if err := row.Scan(&s.TotalQueries, &s.BlockedQueries, &s.PositiveFeedback, &s.NegativeFeedback, &avgMs); err != nil {
-		return nil, fmt.Errorf("sqlite: summary: %w", err)
+		return nil, fmt.Errorf("postgres: summary: %w", err)
 	}
 	if avgMs.Valid {
 		s.AvgResponseMs = avgMs.Float64
@@ -75,25 +69,24 @@ func (r *AnalyticsRepo) Summary(ctx context.Context, days int) (*domain.Analytic
 	return s, nil
 }
 
-// TopQueries returns the most frequently asked non-blocked queries
-// grouped by hash. Results are ordered by count DESC, limited to `limit` rows.
-// Falls back to 20 if limit <= 0.
+// TopQueries returns the most frequently asked non-blocked queries.
 func (r *AnalyticsRepo) TopQueries(ctx context.Context, days, limit int) ([]domain.TopQuery, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-	since := time.Now().AddDate(0, 0, -days).Format(time.RFC3339)
+	since := time.Now().UTC().AddDate(0, 0, -days)
 
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT query_hash as display_name, COUNT(*) as cnt, language, MAX(created_at) as last_seen
+		SELECT query_hash AS display_name, COUNT(*) AS cnt, language,
+		       to_char(MAX(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS last_seen
 		FROM queries
-		WHERE created_at >= ? AND is_blocked = 0
+		WHERE created_at >= $1 AND NOT is_blocked
 		GROUP BY query_hash, language
 		ORDER BY cnt DESC
-		LIMIT ?
+		LIMIT $2
 	`, since, limit)
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: top queries: %w", err)
+		return nil, fmt.Errorf("postgres: top queries: %w", err)
 	}
 	defer rows.Close()
 
@@ -101,33 +94,32 @@ func (r *AnalyticsRepo) TopQueries(ctx context.Context, days, limit int) ([]doma
 	for rows.Next() {
 		var q domain.TopQuery
 		if err := rows.Scan(&q.QueryText, &q.Count, &q.Language, &q.LastSeen); err != nil {
-			return nil, fmt.Errorf("sqlite: scan top query: %w", err)
+			return nil, fmt.Errorf("postgres: scan top query: %w", err)
 		}
 		results = append(results, q)
 	}
 	return results, rows.Err()
 }
 
-// DailyStats returns per-day aggregates (total, blocked, avg_ms, feedback)
-// ordered by date ASC for the last `days` days.
+// DailyStats returns per-day aggregates ordered by date ASC.
 func (r *AnalyticsRepo) DailyStats(ctx context.Context, days int) ([]domain.DailyStat, error) {
-	since := time.Now().AddDate(0, 0, -days).Format(time.RFC3339)
+	since := time.Now().UTC().AddDate(0, 0, -days)
 
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT 
-			DATE(created_at) as day,
-			COUNT(*) as total,
-			SUM(CASE WHEN is_blocked = 1 THEN 1 ELSE 0 END) as blocked,
-			AVG(response_ms) as avg_ms,
-			SUM(CASE WHEN feedback = 1 THEN 1 ELSE 0 END) as pos,
-			SUM(CASE WHEN feedback = -1 THEN 1 ELSE 0 END) as neg
+		SELECT
+			to_char(DATE(created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
+			COUNT(*) AS total,
+			COALESCE(SUM(CASE WHEN is_blocked THEN 1 ELSE 0 END), 0) AS blocked,
+			AVG(response_ms) AS avg_ms,
+			COALESCE(SUM(CASE WHEN feedback = 1 THEN 1 ELSE 0 END), 0) AS pos,
+			COALESCE(SUM(CASE WHEN feedback = -1 THEN 1 ELSE 0 END), 0) AS neg
 		FROM queries
-		WHERE created_at >= ?
-		GROUP BY DATE(created_at)
+		WHERE created_at >= $1
+		GROUP BY DATE(created_at AT TIME ZONE 'UTC')
 		ORDER BY day ASC
 	`, since)
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: daily stats: %w", err)
+		return nil, fmt.Errorf("postgres: daily stats: %w", err)
 	}
 	defer rows.Close()
 
@@ -136,7 +128,7 @@ func (r *AnalyticsRepo) DailyStats(ctx context.Context, days int) ([]domain.Dail
 		var s domain.DailyStat
 		var avgMs sql.NullFloat64
 		if err := rows.Scan(&s.Date, &s.TotalQueries, &s.BlockedQueries, &avgMs, &s.PositiveFeedback, &s.NegativeFeedback); err != nil {
-			return nil, fmt.Errorf("sqlite: scan daily stat: %w", err)
+			return nil, fmt.Errorf("postgres: scan daily stat: %w", err)
 		}
 		if avgMs.Valid {
 			s.AvgResponseMs = avgMs.Float64
@@ -146,23 +138,22 @@ func (r *AnalyticsRepo) DailyStats(ctx context.Context, days int) ([]domain.Dail
 	return stats, rows.Err()
 }
 
-// FeedbackStats returns aggregate feedback counts using a single
-// portable SUM(CASE) query (no FILTER clause — SQLite compatible).
+// FeedbackStats returns aggregate feedback counts and ratio.
 func (r *AnalyticsRepo) FeedbackStats(ctx context.Context, days int) (*domain.FeedbackStat, error) {
-	since := time.Now().AddDate(0, 0, -days).Format(time.RFC3339)
+	since := time.Now().UTC().AddDate(0, 0, -days)
 
 	row := r.db.QueryRowContext(ctx, `
 		SELECT
-			SUM(CASE WHEN feedback != 0 THEN 1 ELSE 0 END) as total,
-			SUM(CASE WHEN feedback = 1 THEN 1 ELSE 0 END) as pos,
-			SUM(CASE WHEN feedback = -1 THEN 1 ELSE 0 END) as neg
+			COALESCE(SUM(CASE WHEN feedback != 0 THEN 1 ELSE 0 END), 0) AS total,
+			COALESCE(SUM(CASE WHEN feedback = 1 THEN 1 ELSE 0 END), 0) AS pos,
+			COALESCE(SUM(CASE WHEN feedback = -1 THEN 1 ELSE 0 END), 0) AS neg
 		FROM queries
-		WHERE created_at >= ?
+		WHERE created_at >= $1
 	`, since)
 
 	fs := &domain.FeedbackStat{}
 	if err := row.Scan(&fs.Total, &fs.Positive, &fs.Negative); err != nil {
-		return nil, fmt.Errorf("sqlite: feedback stats: %w", err)
+		return nil, fmt.Errorf("postgres: feedback stats: %w", err)
 	}
 
 	if fs.Total > 0 {
@@ -171,24 +162,30 @@ func (r *AnalyticsRepo) FeedbackStats(ctx context.Context, days int) (*domain.Fe
 	return fs, nil
 }
 
-// RecentQueries returns the most recent queries (newest first) with full metadata.
-// Replaces blank query_text with the placeholder "[Текст не збережено]" for display.
-// Falls back to limit=50 if limit <= 0.
+// RecentQueries returns the most recent queries (newest first).
 func (r *AnalyticsRepo) RecentQueries(ctx context.Context, days, limit int) ([]domain.QueryRow, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	since := time.Now().AddDate(0, 0, -days).Format(time.RFC3339)
+	since := time.Now().UTC().AddDate(0, 0, -days)
 
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT query_hash, COALESCE(NULLIF(query_text, ''), '[Текст не збережено]') as query_text, language, response_ms, sources_cnt, feedback, is_blocked, created_at
+		SELECT
+			query_hash,
+			COALESCE(NULLIF(query_text, ''), '[Текст не збережено]') AS query_text,
+			language,
+			response_ms,
+			sources_cnt,
+			feedback,
+			CASE WHEN is_blocked THEN 1 ELSE 0 END AS is_blocked,
+			to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
 		FROM queries
-		WHERE created_at >= ?
+		WHERE created_at >= $1
 		ORDER BY created_at DESC
-		LIMIT ?
+		LIMIT $2
 	`, since, limit)
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: recent queries: %w", err)
+		return nil, fmt.Errorf("postgres: recent queries: %w", err)
 	}
 	defer rows.Close()
 
@@ -196,9 +193,10 @@ func (r *AnalyticsRepo) RecentQueries(ctx context.Context, days, limit int) ([]d
 	for rows.Next() {
 		var q domain.QueryRow
 		if err := rows.Scan(&q.QueryHash, &q.QueryText, &q.Language, &q.ResponseMs, &q.SourcesCnt, &q.Feedback, &q.IsBlocked, &q.CreatedAt); err != nil {
-			return nil, fmt.Errorf("sqlite: scan query row: %w", err)
+			return nil, fmt.Errorf("postgres: scan query row: %w", err)
 		}
 		results = append(results, q)
 	}
 	return results, rows.Err()
 }
+

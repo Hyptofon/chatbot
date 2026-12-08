@@ -1,4 +1,4 @@
-package sqlite
+package postgres
 
 import (
 	"context"
@@ -8,8 +8,7 @@ import (
 	"university-chatbot/backend/internal/domain"
 )
 
-// AuditRepo implements domain.AuditRepo using SQLite.
-// Records admin actions (login, upload, delete, etc.) in the "audit_log" table.
+// AuditRepo implements domain.AuditRepo using PostgreSQL.
 type AuditRepo struct {
 	db *sql.DB
 }
@@ -19,11 +18,10 @@ func NewAuditRepo(db *sql.DB) *AuditRepo {
 	return &AuditRepo{db: db}
 }
 
-// Record inserts a new audit log entry for the given admin action.
-// Returns a wrapped error with "audit record:" prefix on failure.
+// Record inserts a new audit log entry.
 func (r *AuditRepo) Record(ctx context.Context, entry domain.AuditEntry) error {
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO audit_log (admin_email, action, target, details, ip) VALUES (?, ?, ?, ?, ?)`,
+		`INSERT INTO audit_log (admin_email, action, target, details, ip) VALUES ($1, $2, $3, $4, $5)`,
 		entry.AdminEmail, string(entry.Action), entry.Target, entry.Details, entry.IP,
 	)
 	if err != nil {
@@ -32,9 +30,7 @@ func (r *AuditRepo) Record(ctx context.Context, entry domain.AuditEntry) error {
 	return nil
 }
 
-// List returns paginated audit entries ordered by created_at DESC,
-// along with the total row count across all pages.
-// Clamps limit to [1, 500] and offset to >= 0.
+// List returns paginated audit entries ordered by created_at DESC and total count.
 func (r *AuditRepo) List(ctx context.Context, offset, limit int) ([]domain.AuditEntry, int, error) {
 	if limit <= 0 {
 		limit = 50
@@ -53,7 +49,7 @@ func (r *AuditRepo) List(ctx context.Context, offset, limit int) ([]domain.Audit
 
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT id, admin_email, action, target, details, ip, created_at
-		 FROM audit_log ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+		 FROM audit_log ORDER BY created_at DESC LIMIT $1 OFFSET $2`,
 		limit, offset,
 	)
 	if err != nil {
@@ -74,3 +70,4 @@ func (r *AuditRepo) List(ctx context.Context, offset, limit int) ([]domain.Audit
 
 	return entries, total, rows.Err()
 }
+

@@ -17,7 +17,7 @@ import (
 
 	"university-chatbot/backend/internal/domain"
 	"university-chatbot/backend/internal/infrastructure/auth"
-	"university-chatbot/backend/internal/infrastructure/sqlite"
+	"university-chatbot/backend/internal/infrastructure/postgres"
 )
 
 // AdminHandler manages all admin-facing HTTP endpoints:
@@ -37,7 +37,7 @@ type AdminHandler struct {
 	promptRepo         domain.PromptRepo
 	suggestRepo        domain.SuggestionsRepo
 	vectorStore        domain.VectorStore
-	settingsRepo       *sqlite.AdminSettingsRepo
+	settingsRepo       *postgres.AdminSettingsRepo
 	cookieSameSiteNone bool
 	refreshCookiePath  string
 }
@@ -52,7 +52,7 @@ func NewAdminHandler(
 	promptRepo domain.PromptRepo,
 	suggestRepo domain.SuggestionsRepo,
 	vectorStore domain.VectorStore,
-	settingsRepo *sqlite.AdminSettingsRepo,
+	settingsRepo *postgres.AdminSettingsRepo,
 	cookieSameSiteNone bool,
 	refreshCookiePath string,
 ) *AdminHandler {
@@ -495,7 +495,7 @@ func (h *AdminHandler) HandleRenameDocument(w http.ResponseWriter, r *http.Reque
 
 	if h.vectorStore != nil {
 		if err := h.vectorStore.RenameDocumentPayload(r.Context(), docID, req.Filename); err != nil {
-			slog.Error("Qdrant rename payload failed", "error", err)
+			slog.Error("pgvector rename payload failed", "error", err)
 		}
 	}
 

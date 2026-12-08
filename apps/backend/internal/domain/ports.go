@@ -7,7 +7,7 @@ import (
 )
 
 // VectorStore defines the contract for a vector database used to store
-// and search document chunk embeddings. Implemented by qdrant.Client.
+// and search document chunk embeddings. Implemented by postgres.VectorStore.
 type VectorStore interface {
 	// EnsureCollection ensures that the collection exists.
 	EnsureCollection(ctx context.Context) error
@@ -42,7 +42,7 @@ type LLMClient interface {
 }
 
 // AnalyticsRepo defines the contract for chat analytics persistence.
-// Implemented by sqlite.AnalyticsRepo and sqlite.BatchAnalyticsWriter.
+// Implemented by postgres.AnalyticsRepo and postgres.BatchAnalyticsWriter.
 type AnalyticsRepo interface {
 	// Record persists a single analytics event for a chat interaction.
 	Record(ctx context.Context, rec QueryRecord) error
@@ -91,7 +91,7 @@ type AnalyticsSummary struct {
 
 
 // AuditRepo persists and lists admin audit log entries.
-// Implemented by sqlite.AuditRepo.
+// Implemented by postgres.AuditRepo.
 type AuditRepo interface {
 	
 	// Record writes a new audit entry to the database.
@@ -102,8 +102,8 @@ type AuditRepo interface {
 }
 
 
-// DocumentRepo manages the documents table in SQLite.
-// Implemented by sqlite.DocumentRepo.
+// DocumentRepo manages the documents table in PostgreSQL.
+// Implemented by postgres.DocumentRepo.
 type DocumentRepo interface {
 	// Create inserts a new document record.
 	Create(ctx context.Context, doc *DocumentRecord) error
@@ -126,7 +126,7 @@ type DocumentRepo interface {
 
 
 // CacheStore is the generic key-value cache interface.
-// Implemented by cache.RedisCache (Upstash) and cache.NoopCache.
+// Implemented by cache.MemoryCache.
 type CacheStore interface {
 	
 	// Get retrieves a cached value. Returns "" (no error) on cache miss.
@@ -140,7 +140,7 @@ type CacheStore interface {
 }
 
 // PromptRepo manages system prompt variants for A/B testing.
-// Implemented by sqlite.PromptRepo.
+// Implemented by postgres.PromptRepo.
 type PromptRepo interface {
 	
 	// ActiveVariants returns all active variants for a given language.
@@ -171,7 +171,7 @@ type PromptRepo interface {
 
 
 // SuggestionsRepo manages the suggested_questions table.
-// Implemented by sqlite.SuggestionsRepo.
+// Implemented by postgres.SuggestionsRepo.
 type SuggestionsRepo interface {
 	
 	// List returns up to limit suggestions for the given language.

@@ -24,15 +24,14 @@ import (
 	"university-chatbot/backend/internal/infrastructure/memory"
 	"university-chatbot/backend/internal/infrastructure/openrouter"
 	"university-chatbot/backend/internal/infrastructure/parser"
-	"university-chatbot/backend/internal/infrastructure/qdrant"
+	"university-chatbot/backend/internal/infrastructure/postgres"
 	"university-chatbot/backend/internal/infrastructure/security"
-	"university-chatbot/backend/internal/infrastructure/sqlite"
 	chathttp "university-chatbot/backend/internal/presentation/http"
 )
 
 // main is the entry point of the application.
-// It sets up SQLite, Qdrant, Redis, JWT, chunker, PDF extractor, metadata extractor,
-// prompt selector, reranker, chat handler, and /admin password authentication.
+// It sets up PostgreSQL (with pgvector), in-memory response cache, JWT auth,
+// chunker, PDF extractor, metadata extractor, prompt selector, reranker, and HTTP router.
 func main() {
 	indexDir := flag.String("index", "", "Index .txt files from this directory and exit")
 	flag.Parse()
@@ -65,42 +64,34 @@ func main() {
 	orClient := openrouter.NewClient(cfg.OpenRouterAPIKey)
 	var llmClient domain.LLMClient = orClient
 
-	slog.Info("Connecting to Qdrant...", "url", cfg.QdrantURL)
-	qdrantClient, err := qdrant.NewClient(serverCtx, cfg.QdrantURL, cfg.QdrantAPIKey, llmClient)
+	slog.Info("Connecting to PostgreSQL...")
+	db, err := postgres.InitDB(serverCtx, cfg.DatabaseURL)
 	if err != nil {
-		log.Fatalf("Qdrant init: %v", err)
-	}
-
-	if err := qdrantClient.EnsureCollection(serverCtx); err != nil {
-		log.Fatalf("Qdrant ensure collection: %v", err)
-	}
-	slog.Info("Qdrant collection ready")
-
-	slog.Info("Opening SQLite DB...", "path", cfg.DBPath)
-	if err := os.MkdirAll(extractDir(cfg.DBPath), 0755); err != nil {
-		log.Fatalf("Create DB dir: %v", err)
-	}
-	db, err := sqlite.InitDB(cfg.DBPath)
-	if err != nil {
-		log.Fatalf("SQLite init: %v", err)
+		log.Fatalf("PostgreSQL init: %v", err)
 	}
 	defer db.Close()
-	slog.Info("SQLite ready", "path", cfg.DBPath)
+	slog.Info("PostgreSQL ready")
 
-	rawAnalyticsRepo, err := sqlite.NewAnalyticsRepo(db)
-	if err != nil {
-		log.Fatalf("SQLite analytics repo init: %v", err)
+	vectorStore := postgres.NewVectorStore(db, llmClient)
+	if err := vectorStore.EnsureCollection(serverCtx); err != nil {
+		log.Fatalf("pgvector ensure collection: %v", err)
 	}
-	analyticsRepo := sqlite.NewBatchAnalyticsWriter(serverCtx, rawAnalyticsRepo, db)
+	slog.Info("pgvector store ready")
 
-	jobsRepo := sqlite.NewJobRepository(db)
-	auditRepo := sqlite.NewAuditRepo(db)
-	documentRepo := sqlite.NewDocumentRepo(db)
-	promptRepo := sqlite.NewPromptRepo(db)
-	suggestionsRepo := sqlite.NewSuggestionsRepo(db)
-	settingsRepo := sqlite.NewAdminSettingsRepo(db)
+	rawAnalyticsRepo, err := postgres.NewAnalyticsRepo(db)
+	if err != nil {
+		log.Fatalf("PostgreSQL analytics repo init: %v", err)
+	}
+	analyticsRepo := postgres.NewBatchAnalyticsWriter(serverCtx, rawAnalyticsRepo, db)
 
-	cacheStore := cache.NewCacheFromEnv(cfg.UpstashRedisURL, cfg.UpstashRedisToken)
+	jobsRepo := postgres.NewJobRepository(db)
+	auditRepo := postgres.NewAuditRepo(db)
+	documentRepo := postgres.NewDocumentRepo(db)
+	promptRepo := postgres.NewPromptRepo(db)
+	suggestionsRepo := postgres.NewSuggestionsRepo(db)
+	settingsRepo := postgres.NewAdminSettingsRepo(db)
+
+	cacheStore := cache.NewMemoryCache(serverCtx, 1000)
 	rateLimiter := security.NewRateLimiter(serverCtx, cfg.RateLimitPerMin, 5*time.Minute, 3)
 	adminRateLimiter := security.NewRateLimiter(serverCtx, 100, time.Minute, 1)
 	offTopicFilter := security.NewOffTopicFilter()
@@ -113,7 +104,7 @@ func main() {
 
 	if *indexDir != "" {
 		slog.Info("Indexing documents", "dir", *indexDir)
-		ih := chathttp.NewIndexHandler(qdrantClient, chunkr, pdfExtractor, jobsRepo, metaExtractor)
+		ih := chathttp.NewIndexHandler(vectorStore, chunkr, pdfExtractor, jobsRepo, metaExtractor)
 		if err := ih.IndexDocumentsFromDir(serverCtx, *indexDir); err != nil {
 			log.Fatalf("Indexing failed: %v", err)
 		}
@@ -124,7 +115,7 @@ func main() {
 	promptSelector := queries.NewPromptSelector(promptRepo)
 	reranker := queries.NewReranker(llmClient, cfg.EnableReranking)
 
-	askBotHandler := queries.NewAskBotHandler(qdrantClient, llmClient, analyticsRepo).
+	askBotHandler := queries.NewAskBotHandler(vectorStore, llmClient, analyticsRepo).
 		WithCache(cacheStore).
 		WithMemory(chatMem).
 		WithPromptSelector(promptSelector).
@@ -132,12 +123,12 @@ func main() {
 	feedbackHandler := commands.NewSubmitFeedbackHandler(analyticsRepo)
 
 	chatHttp := chathttp.NewChatHandler(askBotHandler, feedbackHandler, rateLimiter.Ban, offTopicFilter, analyticsRepo)
-	indexHandler := chathttp.NewIndexHandlerFull(serverCtx, qdrantClient, chunkr, pdfExtractor, jobsRepo, metaExtractor, documentRepo, auditRepo)
+	indexHandler := chathttp.NewIndexHandlerFull(serverCtx, vectorStore, chunkr, pdfExtractor, jobsRepo, metaExtractor, documentRepo, auditRepo)
 	slog.Info("Admin panel mounted", "path", "/admin")
 
 	adminHandler := chathttp.NewAdminHandler(
 		jwtSvc, cfg.AdminPassword, analyticsRepo, auditRepo, documentRepo,
-		promptRepo, suggestionsRepo, qdrantClient, settingsRepo, cfg.CookieSameSiteNone,
+		promptRepo, suggestionsRepo, vectorStore, settingsRepo, cfg.CookieSameSiteNone,
 		"/admin/auth/refresh",
 	)
 
@@ -154,20 +145,7 @@ func main() {
 		AdminSettings:    settingsRepo,
 		MetricsToken:     cfg.MetricsToken,
 		HealthChecks: map[string]func(context.Context) error{
-			"sqlite": func(ctx context.Context) error { return db.PingContext(ctx) },
-			"redis": func(ctx context.Context) error {
-				if cacheStore != nil {
-					_, err := cacheStore.Get(ctx, "health_ping")
-					return err
-				}
-				return nil
-			},
-			"qdrant": func(ctx context.Context) error {
-				if qdrantClient != nil {
-					return qdrantClient.Ping(ctx)
-				}
-				return nil
-			},
+			"postgres": func(ctx context.Context) error { return db.PingContext(ctx) },
 		},
 	})
 
@@ -219,17 +197,13 @@ func main() {
 }
 
 type config struct {
-	QdrantURL          string
-	QdrantAPIKey       string
-	DBPath             string
+	DatabaseURL        string
 	Port               int
 	AllowedOrigins     []string
 	RateLimitPerMin    int
 	OpenRouterAPIKey   string
 	JWTSecret          string
 	AdminPassword      string
-	UpstashRedisURL    string
-	UpstashRedisToken  string
 	EnableReranking    bool
 	CookieSameSiteNone bool
 	MetricsToken       string
@@ -240,17 +214,13 @@ func loadConfig() config {
 	rateLimit, _ := strconv.Atoi(getEnvOr("RATE_LIMIT_PER_MIN", "10"))
 
 	return config{
-		QdrantURL:          getEnvOr("QDRANT_URL", "localhost"),
-		QdrantAPIKey:       os.Getenv("QDRANT_API_KEY"),
-		DBPath:             getEnvOr("DB_PATH", "./data/analytics.db"),
+		DatabaseURL:        os.Getenv("DATABASE_URL"),
 		Port:               port,
 		AllowedOrigins:     strings.Split(getEnvOr("ALLOWED_ORIGINS", "http://localhost:4321,http://localhost:3000"), ","),
 		RateLimitPerMin:    rateLimit,
 		OpenRouterAPIKey:   os.Getenv("OPENROUTER_API_KEY"),
 		JWTSecret:          os.Getenv("JWT_SECRET"),
 		AdminPassword:      os.Getenv("ADMIN_PASSWORD"),
-		UpstashRedisURL:    os.Getenv("UPSTASH_REDIS_REST_URL"),
-		UpstashRedisToken:  os.Getenv("UPSTASH_REDIS_REST_TOKEN"),
 		EnableReranking:    os.Getenv("ENABLE_RERANKING") == "true",
 		CookieSameSiteNone: os.Getenv("COOKIE_SAME_SITE_NONE") == "true",
 		MetricsToken:       os.Getenv("METRICS_TOKEN"),
@@ -258,6 +228,9 @@ func loadConfig() config {
 }
 
 func (c *config) Validate() error {
+	if strings.TrimSpace(c.DatabaseURL) == "" {
+		return fmt.Errorf("DATABASE_URL is required (e.g. postgres://postgres:postgres@localhost:5432/chatbot?sslmode=disable)")
+	}
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("PORT must be 1-65535, got %d", c.Port)
 	}
@@ -281,12 +254,4 @@ func getEnvOr(key, def string) string {
 		return v
 	}
 	return def
-}
-
-func extractDir(path string) string {
-	idx := strings.LastIndexAny(path, "/\\")
-	if idx < 0 {
-		return "."
-	}
-	return path[:idx]
 }
