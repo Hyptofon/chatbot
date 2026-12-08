@@ -8,7 +8,21 @@ interface SatisfactionGaugeProps {
 }
 
 export function SatisfactionGauge({ fb }: SatisfactionGaugeProps) {
-  if (!fb || fb.total === 0) return null;
+  if (!fb || fb.total === 0) {
+    return (
+      <GlassCard title="Задоволеність" icon={ThumbsUp}>
+        <div className="space-y-2.5">
+          <div className="flex h-8 items-center justify-center rounded-xl border border-dashed border-border bg-muted/20 text-[11px] text-muted-foreground">
+            Поки що немає оцінок відповідей
+          </div>
+          <div className="flex justify-between text-[11px] text-muted-foreground">
+            <span>Позитивних: 0</span>
+            <span>Негативних: 0</span>
+          </div>
+        </div>
+      </GlassCard>
+    );
+  }
 
   return (
     <GlassCard title="Задоволеність" icon={ThumbsUp}>

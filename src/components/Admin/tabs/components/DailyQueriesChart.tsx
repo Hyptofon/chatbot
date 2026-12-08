@@ -8,7 +8,24 @@ interface DailyQueriesChartProps {
 }
 
 export function DailyQueriesChart({ daily }: DailyQueriesChartProps) {
-  if (daily.length === 0) return null;
+  if (daily.length === 0) {
+    return (
+      <GlassCard title="Запити по днях" icon={TrendingUp}>
+        <div className="relative mt-2 flex h-48 w-full flex-col items-center justify-center rounded-xl border border-dashed border-border/70 bg-muted/15 px-4 text-center">
+          <div className="pointer-events-none absolute inset-x-4 inset-y-4 flex flex-col justify-between">
+            <div className="h-px w-full bg-border/20" />
+            <div className="h-px w-full bg-border/20" />
+            <div className="h-px w-full bg-border/20" />
+          </div>
+          <TrendingUp size={24} className="mb-2 text-muted-foreground/60" />
+          <p className="text-xs font-medium text-foreground">Поки що немає запитів за обраний період</p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Графік активності з'явиться автоматично після перших повідомлень у чат-боті.
+          </p>
+        </div>
+      </GlassCard>
+    );
+  }
 
   const max = Math.max(...daily.map((s) => s.total_queries), 1);
 
