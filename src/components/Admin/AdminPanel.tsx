@@ -13,6 +13,7 @@ import { OverviewTab } from "./tabs/OverviewTab";
 import { DocumentsTab } from "./tabs/DocumentsTab";
 import { QueriesTab } from "./tabs/QueriesTab";
 import { PromptsTab } from "./tabs/PromptsTab";
+import { ModelsTab } from "./tabs/ModelsTab";
 import { AuditTab } from "./tabs/AuditTab";
 import { RefreshCw } from "lucide-react";
 import { getSavedTheme, applyTheme, listenToSystemTheme } from "./theme";
@@ -116,6 +117,7 @@ export default function AdminPanel() {
                 {tab === "overview" && <OverviewTab />}
                 {tab === "documents" && <DocumentsTab />}
                 {tab === "queries" && <QueriesTab />}
+                {tab === "models" && <ModelsTab />}
                 {tab === "prompts" && <PromptsTab />}
                 {tab === "audit" && <AuditTab />}
               </motion.div>

@@ -7,13 +7,14 @@ import {
   MessageSquareDashed,
   Shield,
   ArrowLeft,
+  Cpu,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { motion } from "motion/react";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 
 /** Identifies one of the admin panel tabs. */
-export type Tab = "overview" | "documents" | "queries" | "prompts" | "audit";
+export type Tab = "overview" | "documents" | "queries" | "models" | "prompts" | "audit";
 
 interface NavItem {
   id: Tab;
@@ -43,6 +44,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: "Система",
     items: [
+      { id: "models", label: "Моделі OpenRouter", icon: <Cpu size={18} strokeWidth={1.8} /> },
       { id: "prompts", label: "A/B Промпти", icon: <MessageSquareDashed size={18} strokeWidth={1.8} /> },
       { id: "audit", label: "Audit Log", icon: <Shield size={18} strokeWidth={1.8} /> },
     ],

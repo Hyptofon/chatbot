@@ -18,6 +18,7 @@ const API_BASE = getApiBase();
 
 /** Supported UI and chat languages. */
 export type Language = "uk" | "en";
+import type { OpenRouterModelsResponse } from "@/types/openrouter";
 
 /**
  * A RAG source document reference returned by the backend in the SSE `sources` event.
@@ -67,16 +68,21 @@ export function streamChat(
   message: string,
   language: Language,
   sessionId: string,
-  callbacks: StreamCallbacks
+  callbacks: StreamCallbacks,
+  model?: string
 ): AbortController {
   const controller = new AbortController();
 
   (async () => {
     try {
+      const payloadBody: Record<string, string> = { message, language, session_id: sessionId };
+      if (model && model.trim()) {
+        payloadBody.model = model.trim();
+      }
       const res = await fetch(`${API_BASE}/api/v1/chat/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, language, session_id: sessionId }),
+        body: JSON.stringify(payloadBody),
         signal: controller.signal,
       });
 
@@ -224,5 +230,20 @@ export async function fetchSuggestions(language: Language): Promise<SuggestedQue
   } catch (err) {
     console.error("Failed to fetch suggestions", err);
     return [];
+  }
+}
+
+/**
+ * Fetches OpenRouter model catalog metadata and live health/vision capabilities
+ * from GET /api/v1/models.
+ */
+export async function fetchPublicModels(): Promise<OpenRouterModelsResponse | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/models`);
+    if (!res.ok) return null;
+    return (await res.json()) as OpenRouterModelsResponse;
+  } catch (err) {
+    console.error("Failed to fetch public models", err);
+    return null;
   }
 }
