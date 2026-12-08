@@ -1,0 +1,40 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/v1/:path*",
+      "destination": "http://141.145.200.204.nip.io:8280/api/v1/:path*"
+    },
+    {
+      "source": "/admin/auth/:path*",
+      "destination": "http://141.145.200.204.nip.io:8280/admin/auth/:path*"
+    },
+    {
+      "source": "/admin/me",
+      "destination": "http://141.145.200.204.nip.io:8280/admin/me"
+    },
+    {
+      "source": "/admin/documents/:path*",
+      "destination": "http://141.145.200.204.nip.io:8280/admin/documents/:path*"
+    },
+    {
+      "source": "/admin/analytics/:path*",
+      "destination": "http://141.145.200.204.nip.io:8280/admin/analytics/:path*"
+    },
+    {
+      "source": "/admin/queries",
+      "destination": "http://141.145.200.204.nip.io:8280/admin/queries"
+    },
+    {
+      "source": "/admin/prompts/:path*",
+      "destination": "http://141.145.200.204.nip.io:8280/admin/prompts/:path*"
+    },
+    {
+      "source": "/admin/suggestions/:path*",
+      "destination": "http://141.145.200.204.nip.io:8280/admin/suggestions/:path*"
+    },
+    {
+      "source": "/admin/audit",
+      "destination": "http://141.145.200.204.nip.io:8280/admin/audit"
+    }
+  ]
+}
