@@ -2,79 +2,97 @@ package cache
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
 
-// TestNoopCache_AlwaysMisses verifies that the NoopCache implementation:
-// - Always returns an empty string for Get (no-op).
-// - Accepts Set without storing anything.
-// - Accepts Delete without doing anything.
-// This confirms its behavior as a "do-nothing" cache suitable for environments
-// where Redis is not available or desired.
-func TestNoopCache_AlwaysMisses(t *testing.T) {
-	c := NewNoopCache()
-	ctx := context.Background()
+func TestMemoryCache_SetGetDelete(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	if err := c.Set(ctx, "key", "value", time.Minute); err != nil {
-		t.Errorf("NoopCache.Set should not error: %v", err)
+	c := NewMemoryCache(ctx, 10)
+
+	if err := c.Set(ctx, "k1", "v1", time.Minute); err != nil {
+		t.Fatalf("Set failed: %v", err)
 	}
-	val, err := c.Get(ctx, "key")
+
+	val, err := c.Get(ctx, "k1")
 	if err != nil {
-		t.Errorf("NoopCache.Get should not error: %v", err)
+		t.Fatalf("Get failed: %v", err)
 	}
+	if val != "v1" {
+		t.Errorf("expected v1, got %q", val)
+	}
+
+	if err := c.Delete(ctx, "k1"); err != nil {
+		t.Fatalf("Delete failed: %v", err)
+	}
+
+	val, _ = c.Get(ctx, "k1")
 	if val != "" {
-		t.Errorf("NoopCache.Get should return empty, got %q", val)
-	}
-
-	if err := c.Delete(ctx, "key"); err != nil {
-		t.Errorf("NoopCache.Delete should not error: %v", err)
+		t.Errorf("expected empty after delete, got %q", val)
 	}
 }
 
-// TestExtractResult verifies that extractResult can extract the string value
-// from various JSON shapes where the result is stored under the key "result".
-// It handles JSON objects with string, null, integer, empty string, and complex
-// string values, ensuring only the string content is returned.
-func TestExtractResult(t *testing.T) {
-	tests := []struct {
-		name     string
-		body     string
-		expected string
-	}{
-		{"string_value", `{"result":"hello world"}`, "hello world"},
-		{"null_value", `{"result":null}`, ""},
-		{"int_value", `{"result":1}`, "1"},
-		{"empty_string", `{"result":""}`, ""},
-		{"complex_string", `{"result":"key:value"}`, "key:value"},
+func TestMemoryCache_TTLExpiration(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	c := NewMemoryCache(ctx, 10)
+	_ = c.Set(ctx, "short", "value", 25*time.Millisecond)
+
+	val, _ := c.Get(ctx, "short")
+	if val != "value" {
+		t.Fatalf("expected value before expiry, got %q", val)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractResult(tt.body)
-			if result != tt.expected {
-				t.Errorf("extractResult(%q) = %q, want %q", tt.body, result, tt.expected)
-			}
-		})
+	time.Sleep(40 * time.Millisecond)
+
+	val, _ = c.Get(ctx, "short")
+	if val != "" {
+		t.Errorf("expected empty after TTL expiration, got %q", val)
 	}
 }
 
-// TestNewCacheFromEnv_NoopFallback verifies that if both REDIS_URL and
-// REDIS_TOKEN are empty, NewCacheFromEnv returns a NoopCache instance.
-func TestNewCacheFromEnv_NoopFallback(t *testing.T) {
-	cache := NewCacheFromEnv("", "")
-	_, ok := cache.(*NoopCache)
-	if !ok {
-		t.Error("expected NoopCache when Redis URL is empty")
+func TestMemoryCache_BoundedEviction(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	c := NewMemoryCache(ctx, 2)
+	_ = c.Set(ctx, "k1", "v1", time.Minute)
+	time.Sleep(5 * time.Millisecond)
+	_ = c.Set(ctx, "k2", "v2", time.Minute)
+	time.Sleep(5 * time.Millisecond)
+	_ = c.Set(ctx, "k3", "v3", time.Minute)
+
+	v1, _ := c.Get(ctx, "k1")
+	v2, _ := c.Get(ctx, "k2")
+	v3, _ := c.Get(ctx, "k3")
+
+	if v1 != "" {
+		t.Errorf("expected oldest entry k1 to be evicted, got %q", v1)
+	}
+	if v2 != "v2" || v3 != "v3" {
+		t.Errorf("expected k2 and k3 to remain, got k2=%q k3=%q", v2, v3)
 	}
 }
 
-// TestNewCacheFromEnv_RedisWhenConfigured verifies that if both REDIS_URL and
-// REDIS_TOKEN are non-empty, NewCacheFromEnv returns a RedisCache instance.
-func TestNewCacheFromEnv_RedisWhenConfigured(t *testing.T) {
-	cache := NewCacheFromEnv("https://example.upstash.io", "test-token")
-	_, ok := cache.(*RedisCache)
-	if !ok {
-		t.Error("expected RedisCache when URL and token are provided")
+func TestMemoryCache_ConcurrentAccess(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	c := NewMemoryCache(ctx, 100)
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			key := fmt.Sprintf("key-%d", id)
+			_ = c.Set(ctx, key, "val", time.Second)
+			_, _ = c.Get(ctx, key)
+		}(i)
 	}
+	wg.Wait()
 }
