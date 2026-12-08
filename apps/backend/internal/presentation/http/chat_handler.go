@@ -170,6 +170,16 @@ func (h *ChatHandler) handleRAGError(err error, req *domain.ChatRequest, w http.
 		if req.Language == domain.LangUk {
 			msg = domain.OverloadResponseUA
 		}
+	} else if errors.Is(err, domain.ErrModelUnavailable) {
+		msg = "The selected AI model is currently unavailable or was removed from OpenRouter. Please pick another model."
+		if req.Language == domain.LangUk {
+			msg = "Обрана AI-модель зараз недоступна або видалена на OpenRouter. Будь ласка, виберіть іншу модель."
+		}
+	} else if errors.Is(err, domain.ErrModelIncompatible) {
+		msg = "The selected AI model does not support this request type. Please choose a compatible model."
+		if req.Language == domain.LangUk {
+			msg = "Обрана AI-модель не підтримує цей тип запиту. Виберіть сумісну модель."
+		}
 	}
 
 	escapedMsg := strings.ReplaceAll(msg, "\n", "\\n")

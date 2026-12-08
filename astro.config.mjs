@@ -22,6 +22,7 @@ export default defineConfig({
         '/admin/queries': 'http://localhost:8280',
         '/admin/prompts': 'http://localhost:8280',
         '/admin/suggestions': 'http://localhost:8280',
+        '/admin/models': 'http://localhost:8280',
         '/admin/audit': 'http://localhost:8280',
       },
     },

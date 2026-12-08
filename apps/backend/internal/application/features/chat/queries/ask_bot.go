@@ -100,6 +100,10 @@ func (h *AskBotHandler) Handle(ctx context.Context, q AskBotQuery, w io.Writer) 
 	start := time.Now()
 	req := q.Request
 
+	if strings.TrimSpace(req.Model) != "" {
+		ctx = domain.WithModelOverride(ctx, req.Model)
+	}
+
 	hash := sha256.Sum256([]byte(strings.TrimSpace(req.Message)))
 	queryHash := fmt.Sprintf("%x", hash[:8])
 
@@ -212,7 +216,18 @@ func (h *AskBotHandler) Handle(ctx context.Context, q AskBotQuery, w io.Writer) 
 		}
 	}
 
-	ctxHash := sha256.Sum256([]byte(string(req.Language) + req.Message + contextBuf.String()))
+	effectiveModel := strings.TrimSpace(req.Model)
+	if effectiveModel == "" {
+		if resolver, ok := h.llm.(interface {
+			ResolveEffectiveModel(context.Context, bool) (string, error)
+		}); ok {
+			if m, err := resolver.ResolveEffectiveModel(ctx, false); err == nil {
+				effectiveModel = m
+			}
+		}
+	}
+
+	ctxHash := sha256.Sum256([]byte(effectiveModel + "|" + string(req.Language) + req.Message + contextBuf.String()))
 	cacheKey := fmt.Sprintf("resp:%x", ctxHash[:12])
 
 	if h.cache != nil {

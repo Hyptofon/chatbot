@@ -90,6 +90,7 @@ func main() {
 	promptRepo := postgres.NewPromptRepo(db)
 	suggestionsRepo := postgres.NewSuggestionsRepo(db)
 	settingsRepo := postgres.NewAdminSettingsRepo(db)
+	chathttp.LoadPersistedSelection(serverCtx, settingsRepo, orClient)
 
 	cacheStore := cache.NewMemoryCache(serverCtx, 1000)
 	rateLimiter := security.NewRateLimiter(serverCtx, cfg.RateLimitPerMin, 5*time.Minute, 3)
@@ -100,6 +101,14 @@ func main() {
 
 	chunkr := chunker.NewChunker()
 	pdfExtractor := parser.NewPDFExtractor()
+	pdfExtractor.SetVisionOCR(func(ctx context.Context, imageDataURLs []string) (string, error) {
+		return orClient.CompleteVision(
+			ctx,
+			"",
+			"Transcribe all readable text from these document page images accurately in the original language. Return only the extracted text without commentary.",
+			imageDataURLs,
+		)
+	})
 	metaExtractor := openrouter.NewMetadataExtractor(orClient)
 
 	if *indexDir != "" {
@@ -131,11 +140,13 @@ func main() {
 		promptRepo, suggestionsRepo, vectorStore, settingsRepo, cfg.CookieSameSiteNone,
 		"/admin/auth/refresh",
 	)
+	modelsHandler := chathttp.NewModelsHandler(orClient, settingsRepo, auditRepo)
 
 	router := chathttp.NewRouter(chathttp.RouterDeps{
 		ChatHandler:      chatHttp,
 		AdminHandler:     adminHandler,
 		IndexHandler:     indexHandler,
+		ModelsHandler:    modelsHandler,
 		RateLimiter:      rateLimiter,
 		AdminRateLimiter: adminRateLimiter,
 		AuditRepo:        auditRepo,

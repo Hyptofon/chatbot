@@ -26,6 +26,7 @@ type RouterDeps struct {
 	ChatHandler      *ChatHandler
 	AdminHandler     *AdminHandler
 	IndexHandler     *IndexHandler
+	ModelsHandler    *ModelsHandler
 	RateLimiter      *security.RateLimiter
 	AdminRateLimiter *security.RateLimiter
 	AuditRepo        domain.AuditRepo
@@ -134,6 +135,9 @@ func NewRouter(deps RouterDeps) *chi.Mux {
 		if deps.AdminHandler != nil {
 			r.Get("/suggestions", deps.AdminHandler.HandleListSuggestions)
 		}
+		if deps.ModelsHandler != nil {
+			r.Get("/models", deps.ModelsHandler.HandlePublicListModels)
+		}
 	})
 
 	const adminPrefix = "/admin"
@@ -186,6 +190,12 @@ func NewRouter(deps RouterDeps) *chi.Mux {
 			r.Get("/suggestions", deps.AdminHandler.HandleListSuggestions)
 			r.Post("/suggestions", deps.AdminHandler.HandleCreateSuggestion)
 			r.Get("/audit", deps.AdminHandler.HandleAuditLog)
+		}
+
+		if deps.ModelsHandler != nil {
+			r.Get("/models", deps.ModelsHandler.HandleAdminListModels)
+			r.Put("/models/selection", deps.ModelsHandler.HandleAdminSetSelection)
+			r.Post("/models/probe", deps.ModelsHandler.HandleAdminProbeModel)
 		}
 	})
 
