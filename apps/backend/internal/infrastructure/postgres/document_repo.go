@@ -26,7 +26,15 @@ func (r *DocumentRepo) Create(ctx context.Context, doc *domain.DocumentRecord) e
 	}
 	_, err := r.db.ExecContext(ctx,
 		`INSERT INTO documents (id, filename, doc_type, language, chunk_count, summary, uploaded_by, uploaded_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		 ON CONFLICT (id) DO UPDATE SET
+		   filename    = EXCLUDED.filename,
+		   doc_type    = EXCLUDED.doc_type,
+		   language    = EXCLUDED.language,
+		   chunk_count = EXCLUDED.chunk_count,
+		   summary     = EXCLUDED.summary,
+		   uploaded_by = EXCLUDED.uploaded_by,
+		   uploaded_at = EXCLUDED.uploaded_at`,
 		doc.ID, doc.Filename, doc.DocType, string(doc.Language),
 		doc.ChunkCount, doc.Summary, doc.UploadedBy, doc.UploadedAt,
 	)
