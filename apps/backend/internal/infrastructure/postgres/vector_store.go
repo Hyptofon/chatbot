@@ -235,26 +235,19 @@ func buildLexicalRegex(query string) string {
 		if len(runes) < 4 {
 			continue
 		}
-		stem := string(runes)
 		if len(runes) > 6 {
-			stem = string(runes[:len(runes)-2])
-		}
-		add(stem)
-		if strings.HasPrefix(w, "предмет") || strings.HasPrefix(w, "дисциплін") || strings.HasPrefix(w, "курс") || strings.HasPrefix(w, "вивча") {
-			add("компонент")
-			add("дисциплін")
-			add("перелік")
-		}
-		if strings.HasPrefix(w, "спеціальн") || strings.HasPrefix(w, "програм") {
-			add("спеціальн")
-			add("освітн")
+			add(string(runes[:len(runes)-2]))
+		} else if len(runes) > 4 {
+			add(string(runes[:len(runes)-1]))
+		} else {
+			add(w)
 		}
 	}
 	if len(terms) == 0 {
 		return ""
 	}
-	if len(terms) > 10 {
-		terms = terms[:10]
+	if len(terms) > 12 {
+		terms = terms[:12]
 	}
 	return strings.Join(terms, "|")
 }

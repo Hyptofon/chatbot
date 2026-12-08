@@ -304,6 +304,28 @@ func TestHandle_CurriculumSynonymsAndMidScore(t *testing.T) {
 	}
 }
 
+func TestHandle_CrossLingualAndBalancedMultiDoc(t *testing.T) {
+	analytics := &mockAnalyticsRepo{}
+	vs := &mockVectorStore{results: []domain.SearchResult{
+		{Score: 0.65, Chunk: domain.Chunk{ID: "a1", DocumentName: "docA.pdf", PageNumber: 1, Text: "Документ А перший фрагмент із деталями програми."}},
+		{Score: 0.64, Chunk: domain.Chunk{ID: "a2", DocumentName: "docA.pdf", PageNumber: 2, Text: "Документ А другий фрагмент із додатковим описом."}},
+		{Score: 0.60, Chunk: domain.Chunk{ID: "b1", DocumentName: "docB.pdf", PageNumber: 1, Text: "Документ Б містить перелік доступних напрямів."}},
+	}}
+	llm := &mockLLM{tokens: []string{"Answer covering docA and docB"}}
+	h := queries.NewAskBotHandler(vs, llm, analytics)
+
+	var buf bytes.Buffer
+	res, err := h.Handle(context.Background(), queries.AskBotQuery{
+		Request: newReq("Tell me what options are available in each document", domain.LangEn),
+	}, &buf)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(res.Sources) != 2 {
+		t.Fatalf("expected both docA.pdf and docB.pdf in sources, got %+v", res.Sources)
+	}
+}
+
 // spyLLM is a spy LLM for testing purposes.
 type spyLLM struct {
 	called *bool

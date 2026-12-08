@@ -108,6 +108,7 @@ func (h *AskBotHandler) Handle(ctx context.Context, q AskBotQuery, w io.Writer) 
 	queryHash := fmt.Sprintf("%x", hash[:8])
 
 	searchQuery := req.Message
+	translatedQuery := ""
 	if req.Language == domain.LangEn {
 		var tr struct {
 			Translated string `json:"translated"`
@@ -117,7 +118,8 @@ func (h *AskBotHandler) Handle(ctx context.Context, q AskBotQuery, w io.Writer) 
 			"Do not add any explanations or markdown. Query: " + req.Message
 
 		if err := h.llm.GenerateJSON(ctx, prompt, &tr); err == nil && tr.Translated != "" {
-			searchQuery = tr.Translated
+			translatedQuery = tr.Translated
+			searchQuery = translatedQuery
 			slog.Info("Query translated for vector search", "original", req.Message, "translated", searchQuery)
 		} else {
 			slog.Warn("Failed to translate query, using original", "error", err)
@@ -129,6 +131,14 @@ func (h *AskBotHandler) Handle(ctx context.Context, q AskBotQuery, w io.Writer) 
 		return nil, fmt.Errorf("vector search: %w", err)
 	}
 
+	// Cross-lingual merge: when the user queried in English, also search using
+	// the original English query so English or bilingual test documents match equally well.
+	if translatedQuery != "" && strings.TrimSpace(req.Message) != "" && translatedQuery != req.Message {
+		if origResults, origErr := h.vectorStore.HybridSearch(ctx, req.Message, 20); origErr == nil {
+			results = mergeSearchResults(results, origResults)
+		}
+	}
+
 	if h.reranker != nil {
 		results = h.reranker.Rerank(ctx, searchQuery, results)
 	}
@@ -138,21 +148,27 @@ func (h *AskBotHandler) Handle(ctx context.Context, q AskBotQuery, w io.Writer) 
 	seenDocs := make(map[string]bool)
 	seenTexts := make(map[string]bool)
 
-	queryWords := tokenizeQuery(searchQuery)
+	queryWords := tokenizeQuery(req.Message + " " + searchQuery)
 
-	const maxContextChars = 24000
+	var qualifying []domain.SearchResult
 	for _, r := range results {
 		hasKeyword := chunkContainsKeyword(r.Chunk.Text, queryWords)
-		if r.Score < 0.43 && !(r.Score >= 0.34 && hasKeyword) {
+		if r.Score < 0.42 && !(r.Score >= 0.34 && hasKeyword) {
 			continue
 		}
-
 		trimmedText := strings.TrimSpace(r.Chunk.Text)
 		if trimmedText == "" || seenTexts[trimmedText] {
 			continue
 		}
 		seenTexts[trimmedText] = true
+		qualifying = append(qualifying, r)
+	}
 
+	// Balance context fairly across distinct matching documents so multi-document queries
+	// receive chunks from every relevant document instead of one file dominating all slots.
+	balanced := interleaveByDocument(qualifying)
+	const maxContextChars = 24000
+	for _, r := range balanced {
 		if contextBuf.Len()+len(r.Chunk.Text) > maxContextChars && contextBuf.Len() > 0 {
 			break
 		}
@@ -353,18 +369,79 @@ func tokenizeQuery(q string) []string {
 		if len(runes) <= 2 || stopWords[w] {
 			continue
 		}
-		if len(runes) > 6 {
-			addToken(string(runes[:len(runes)-2]))
+		if len(runes) > 7 {
+			addToken(string(runes[:len(runes)-3]))
+		} else if len(runes) > 5 {
+			addToken(string(runes[:len(runes)-1]))
 		} else {
 			addToken(w)
 		}
-		if strings.HasPrefix(w, "предмет") || strings.HasPrefix(w, "дисциплін") || strings.HasPrefix(w, "курс") {
-			addToken("компонент")
-			addToken("дисциплін")
-			addToken("перелік")
-		}
 	}
 	return result
+}
+
+func mergeSearchResults(primary, secondary []domain.SearchResult) []domain.SearchResult {
+	byKey := make(map[string]domain.SearchResult, len(primary)+len(secondary))
+	var order []string
+	add := func(r domain.SearchResult) {
+		key := r.Chunk.ID
+		if key == "" {
+			key = r.Chunk.DocumentName + "|" + r.Chunk.Text
+		}
+		if prev, exists := byKey[key]; exists {
+			if r.Score > prev.Score {
+				byKey[key] = r
+			}
+			return
+		}
+		byKey[key] = r
+		order = append(order, key)
+	}
+	for _, r := range primary {
+		add(r)
+	}
+	for _, r := range secondary {
+		add(r)
+	}
+	out := make([]domain.SearchResult, 0, len(order))
+	for _, k := range order {
+		out = append(out, byKey[k])
+	}
+	return out
+}
+
+func interleaveByDocument(items []domain.SearchResult) []domain.SearchResult {
+	if len(items) <= 1 {
+		return items
+	}
+	var docOrder []string
+	buckets := make(map[string][]domain.SearchResult)
+	for _, item := range items {
+		name := item.Chunk.DocumentName
+		if _, exists := buckets[name]; !exists {
+			docOrder = append(docOrder, name)
+		}
+		buckets[name] = append(buckets[name], item)
+	}
+	if len(docOrder) <= 1 {
+		return items
+	}
+	out := make([]domain.SearchResult, 0, len(items))
+	idx := 0
+	for len(out) < len(items) {
+		progressed := false
+		for _, doc := range docOrder {
+			if idx < len(buckets[doc]) {
+				out = append(out, buckets[doc][idx])
+				progressed = true
+			}
+		}
+		if !progressed {
+			break
+		}
+		idx++
+	}
+	return out
 }
 
 // chunkContainsKeyword returns true if the chunk text contains at least
