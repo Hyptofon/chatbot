@@ -6,7 +6,9 @@
 package domain
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -14,6 +16,14 @@ import (
 // HTTP 429 (Too Many Requests) or 503 (Service Unavailable) after all
 // retry attempts have been exhausted.
 var ErrLLMOverloaded = errors.New("llm_overloaded")
+
+// ErrModelUnavailable is returned when the requested OpenRouter model has been
+// removed (HTTP 404 or missing from the live catalog) or is temporarily blocked.
+var ErrModelUnavailable = errors.New("model_unavailable")
+
+// ErrModelIncompatible is returned when a model does not support required capabilities
+// (e.g. batch-only variant, non-text output, or missing vision support).
+var ErrModelIncompatible = errors.New("model_incompatible")
 
 // Language represents the ISO 639-1 language code used throughout the system
 // for prompt selection, response formatting, and analytics segmentation.
@@ -86,6 +96,7 @@ type ChatRequest struct {
 	SessionID string   `json:"session_id" validate:"required"`           // Client-generated UUID linking messages in a conversation.
 	Message   string   `json:"message" validate:"required,max=500"`      // User's question text (max 500 chars).
 	Language  Language `json:"language" validate:"required,oneof=uk en"` // Detected or user-selected UI language.
+	Model     string   `json:"model,omitempty" validate:"omitempty,max=160"` // Optional OpenRouter model override selected by the user.
 }
 
 // QueryRecord is an analytics event recorded for every chat interaction.
@@ -169,6 +180,7 @@ const (
 	ActionViewAuditLog    AdminAction = "view_audit_log"   // Admin view audit log action.
 	ActionAddAdmin        AdminAction = "add_admin"        // Admin add admin action.
 	ActionRemoveAdmin     AdminAction = "remove_admin"     // Admin remove admin action.
+	ActionUpdateModels    AdminAction = "update_models"    // Admin update OpenRouter model selection action.
 )
 
 // AuditEntry records a single admin action for compliance and monitoring.
@@ -264,4 +276,26 @@ type SuggestedQuestion struct {
 	Language Language `json:"language"` // Language of the suggested question.
 	IsAuto   bool     `json:"is_auto"`  // True if generated from analytics.
 	Priority int      `json:"priority"` // Lower = shown first.
+}
+
+type modelOverrideContextKey struct{}
+
+// WithModelOverride attaches an optional request-scoped OpenRouter model ID to ctx.
+func WithModelOverride(ctx context.Context, modelID string) context.Context {
+	trimmed := strings.TrimSpace(modelID)
+	if trimmed == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, modelOverrideContextKey{}, trimmed)
+}
+
+// ModelOverrideFromContext extracts any request-scoped model override from ctx.
+func ModelOverrideFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if val, ok := ctx.Value(modelOverrideContextKey{}).(string); ok {
+		return val
+	}
+	return ""
 }
