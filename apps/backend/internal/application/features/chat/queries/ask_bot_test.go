@@ -274,6 +274,36 @@ func TestHandle_EnglishFallback(t *testing.T) {
 	}
 }
 
+func TestHandle_CurriculumSynonymsAndMidScore(t *testing.T) {
+	analytics := &mockAnalyticsRepo{}
+	vs := &mockVectorStore{results: []domain.SearchResult{
+		{
+			Score: 0.49,
+			Chunk: domain.Chunk{
+				DocumentName: "opp_cs.pdf",
+				PageNumber:   14,
+				Text:         "2.1. Перелік компонент ОПП: Вища математика, Алгоритми та структури даних, Бази даних.",
+			},
+		},
+	}}
+	llm := &mockLLM{tokens: []string{"Вивчаються: Вища математика, Алгоритми, Бази даних."}}
+	h := queries.NewAskBotHandler(vs, llm, analytics)
+
+	var buf bytes.Buffer
+	res, err := h.Handle(context.Background(), queries.AskBotQuery{
+		Request: newReq("добре які саме предмети є на кожній спеціальності", domain.LangUk),
+	}, &buf)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(res.Sources) == 0 {
+		t.Fatal("expected curriculum chunk with score 0.49 to pass relevance gate")
+	}
+	if !strings.Contains(buf.String(), "Алгоритми") {
+		t.Fatalf("expected curriculum response in stream, got %q", buf.String())
+	}
+}
+
 // spyLLM is a spy LLM for testing purposes.
 type spyLLM struct {
 	called *bool

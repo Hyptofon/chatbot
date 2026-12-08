@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strings"
+	"unicode"
 
 	"github.com/pgvector/pgvector-go"
 	"university-chatbot/backend/internal/domain"
@@ -121,7 +124,9 @@ func (v *VectorStore) UpsertChunks(ctx context.Context, chunks []domain.Chunk) e
 	return nil
 }
 
-// HybridSearch embeds the query and performs cosine similarity search via pgvector (<=>).
+// HybridSearch combines dense cosine similarity via pgvector (<=>) with a
+// lightweight lexical regex match so section headers and academic terminology
+// (e.g. "перелік компонент ОПП" / "навчальні дисципліни") are reliably surfaced.
 func (v *VectorStore) HybridSearch(ctx context.Context, query string, topK int) ([]domain.SearchResult, error) {
 	if topK <= 0 {
 		topK = 5
@@ -132,43 +137,126 @@ func (v *VectorStore) HybridSearch(ctx context.Context, query string, topK int) 
 		return nil, fmt.Errorf("pgvector: embed query: %w", err)
 	}
 
+	vecLit := pgvector.NewVector(vec)
+	lexRegex := buildLexicalRegex(query)
+
+	byID := make(map[string]domain.SearchResult)
+	scanRows := func(rows *sql.Rows, bonus float64) error {
+		defer rows.Close()
+		for rows.Next() {
+			var chunk domain.Chunk
+			var metaRaw []byte
+			var score float64
+			if err := rows.Scan(
+				&chunk.ID,
+				&chunk.DocumentID,
+				&chunk.DocumentName,
+				&chunk.Text,
+				&chunk.PageNumber,
+				&metaRaw,
+				&score,
+			); err != nil {
+				return fmt.Errorf("pgvector: scan result: %w", err)
+			}
+			if len(metaRaw) > 0 {
+				_ = json.Unmarshal(metaRaw, &chunk.Metadata)
+			}
+			boosted := score + bonus
+			if boosted > 1.0 {
+				boosted = 1.0
+			}
+			if prev, exists := byID[chunk.ID]; !exists || float32(boosted) > prev.Score {
+				byID[chunk.ID] = domain.SearchResult{
+					Chunk: chunk,
+					Score: float32(boosted),
+				}
+			}
+		}
+		return rows.Err()
+	}
+
 	rows, err := v.db.QueryContext(ctx, `
 		SELECT id, document_id, document_name, text, page_number, metadata,
 		       1 - (embedding <=> $1) AS score
 		FROM document_chunks
 		ORDER BY embedding <=> $1
 		LIMIT $2
-	`, pgvector.NewVector(vec), topK)
+	`, vecLit, topK)
 	if err != nil {
 		return nil, fmt.Errorf("pgvector: search: %w", err)
 	}
-	defer rows.Close()
-
-	var results []domain.SearchResult
-	for rows.Next() {
-		var chunk domain.Chunk
-		var metaRaw []byte
-		var score float64
-		if err := rows.Scan(
-			&chunk.ID,
-			&chunk.DocumentID,
-			&chunk.DocumentName,
-			&chunk.Text,
-			&chunk.PageNumber,
-			&metaRaw,
-			&score,
-		); err != nil {
-			return nil, fmt.Errorf("pgvector: scan result: %w", err)
-		}
-		if len(metaRaw) > 0 {
-			_ = json.Unmarshal(metaRaw, &chunk.Metadata)
-		}
-		results = append(results, domain.SearchResult{
-			Chunk: chunk,
-			Score: float32(score),
-		})
+	if err := scanRows(rows, 0); err != nil {
+		return nil, err
 	}
-	return results, rows.Err()
+
+	if lexRegex != "" {
+		lexRows, lexErr := v.db.QueryContext(ctx, `
+			SELECT id, document_id, document_name, text, page_number, metadata,
+			       1 - (embedding <=> $1) AS score
+			FROM document_chunks
+			WHERE text ~* $2
+			ORDER BY embedding <=> $1
+			LIMIT $3
+		`, vecLit, lexRegex, topK)
+		if lexErr == nil {
+			if err := scanRows(lexRows, 0.06); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	results := make([]domain.SearchResult, 0, len(byID))
+	for _, item := range byID {
+		results = append(results, item)
+	}
+	sort.Slice(results, func(i, j int) bool {
+		return results[i].Score > results[j].Score
+	})
+	if len(results) > topK {
+		results = results[:topK]
+	}
+	return results, nil
+}
+
+func buildLexicalRegex(query string) string {
+	words := strings.FieldsFunc(strings.ToLower(query), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	seen := make(map[string]bool)
+	var terms []string
+	add := func(t string) {
+		if t != "" && !seen[t] {
+			seen[t] = true
+			terms = append(terms, t)
+		}
+	}
+	for _, w := range words {
+		runes := []rune(w)
+		if len(runes) < 4 {
+			continue
+		}
+		stem := string(runes)
+		if len(runes) > 6 {
+			stem = string(runes[:len(runes)-2])
+		}
+		add(stem)
+		if strings.HasPrefix(w, "предмет") || strings.HasPrefix(w, "дисциплін") || strings.HasPrefix(w, "курс") || strings.HasPrefix(w, "вивча") {
+			add("компонент")
+			add("дисциплін")
+			add("перелік")
+		}
+		if strings.HasPrefix(w, "спеціальн") || strings.HasPrefix(w, "програм") {
+			add("спеціальн")
+			add("освітн")
+		}
+	}
+	if len(terms) == 0 {
+		return ""
+	}
+	if len(terms) > 10 {
+		terms = terms[:10]
+	}
+	return strings.Join(terms, "|")
 }
 
 // DeleteByDocumentID removes all chunks belonging to the given document ID.

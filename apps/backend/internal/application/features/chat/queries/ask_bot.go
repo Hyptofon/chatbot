@@ -124,7 +124,7 @@ func (h *AskBotHandler) Handle(ctx context.Context, q AskBotQuery, w io.Writer) 
 		}
 	}
 
-	results, err := h.vectorStore.HybridSearch(ctx, searchQuery, 20)
+	results, err := h.vectorStore.HybridSearch(ctx, searchQuery, 30)
 	if err != nil {
 		return nil, fmt.Errorf("vector search: %w", err)
 	}
@@ -136,13 +136,25 @@ func (h *AskBotHandler) Handle(ctx context.Context, q AskBotQuery, w io.Writer) 
 	var contextBuf bytes.Buffer
 	sources := make([]domain.Source, 0, len(results))
 	seenDocs := make(map[string]bool)
+	seenTexts := make(map[string]bool)
 
 	queryWords := tokenizeQuery(searchQuery)
 
+	const maxContextChars = 24000
 	for _, r := range results {
 		hasKeyword := chunkContainsKeyword(r.Chunk.Text, queryWords)
-		if r.Score < 0.55 && !(r.Score >= 0.4 && hasKeyword) {
+		if r.Score < 0.43 && !(r.Score >= 0.34 && hasKeyword) {
 			continue
+		}
+
+		trimmedText := strings.TrimSpace(r.Chunk.Text)
+		if trimmedText == "" || seenTexts[trimmedText] {
+			continue
+		}
+		seenTexts[trimmedText] = true
+
+		if contextBuf.Len()+len(r.Chunk.Text) > maxContextChars && contextBuf.Len() > 0 {
+			break
 		}
 
 		fmt.Fprintf(&contextBuf, "--- %s ---\n%s\n\n",
@@ -328,10 +340,28 @@ func tokenizeQuery(q string) []string {
 		"at": true, "is": true, "are": true, "was": true, "how": true,
 	}
 
+	seen := make(map[string]bool)
 	result := make([]string, 0, len(words))
+	addToken := func(tok string) {
+		if tok != "" && !seen[tok] {
+			seen[tok] = true
+			result = append(result, tok)
+		}
+	}
 	for _, w := range words {
-		if len([]rune(w)) > 2 && !stopWords[w] {
-			result = append(result, w)
+		runes := []rune(w)
+		if len(runes) <= 2 || stopWords[w] {
+			continue
+		}
+		if len(runes) > 6 {
+			addToken(string(runes[:len(runes)-2]))
+		} else {
+			addToken(w)
+		}
+		if strings.HasPrefix(w, "предмет") || strings.HasPrefix(w, "дисциплін") || strings.HasPrefix(w, "курс") {
+			addToken("компонент")
+			addToken("дисциплін")
+			addToken("перелік")
 		}
 	}
 	return result
