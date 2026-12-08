@@ -18,12 +18,16 @@ import (
 // VisionOCRFunc recognizes text from a slice of base64 image data URLs using an LLM Vision model.
 type VisionOCRFunc func(ctx context.Context, imageDataURLs []string) (string, error)
 
+// PDFOCRFunc recognizes text directly from raw PDF bytes (e.g., via OpenRouter multimodal file API).
+type PDFOCRFunc func(ctx context.Context, filename string, pdfBytes []byte) (string, error)
+
 // PDFExtractor extracts text from PDF files using a multi-stage strategy:
-// 1. Attempt digital text extraction via the pdf library
-// 2. Render scanned pages and use configured Vision LLM OCR if available
-// 3. Fall back to Tesseract OCR (ukr+eng) when Vision OCR is unavailable or fails
+// 1. Attempt fast local digital text extraction via the pdf library
+// 2. Fall back to OpenRouter direct AI/Vision PDF extraction (zero local pdftoppm/tesseract needed)
+// 3. Fall back to pdftoppm + Vision/Tesseract OCR only if pdftoppm is available on PATH
 type PDFExtractor struct {
 	visionOCR VisionOCRFunc
+	pdfOCR    PDFOCRFunc
 }
 
 // NewPDFExtractor creates a new PDFExtractor.
@@ -31,13 +35,17 @@ func NewPDFExtractor() *PDFExtractor {
 	return &PDFExtractor{}
 }
 
-// SetVisionOCR attaches an optional Vision LLM callback for scanned PDFs.
+// SetVisionOCR attaches an optional image-based Vision LLM callback.
 func (p *PDFExtractor) SetVisionOCR(fn VisionOCRFunc) {
 	p.visionOCR = fn
 }
 
+// SetPDFOCR attaches a direct AI PDF extraction callback (preferred over local pdftoppm/tesseract).
+func (p *PDFExtractor) SetPDFOCR(fn PDFOCRFunc) {
+	p.pdfOCR = fn
+}
+
 // ExtractText extracts text from a PDF at the given path.
-// Returns an error if both digital extraction and OCR fail.
 func (p *PDFExtractor) ExtractText(ctx context.Context, path string) (string, error) {
 	digitalText, err := extractDigitalText(path)
 	if err == nil && len(digitalText) > 100 {
@@ -45,17 +53,38 @@ func (p *PDFExtractor) ExtractText(ctx context.Context, path string) (string, er
 		return digitalText, nil
 	}
 
-	slog.Info("No digital text found, rendering PDF pages for OCR/Vision", "path", path)
-	ocrText, err := p.extractTextOCR(ctx, path)
-	if err != nil {
-		return "", fmt.Errorf("помилка OCR розпізнавання: %w", err)
+	var aiErr error
+	if p.pdfOCR != nil {
+		rawBytes, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return "", fmt.Errorf("помилка читання PDF: %w", readErr)
+		}
+		slog.Info("No digital text found, sending PDF directly to OpenRouter AI", "path", path)
+		aiText, callErr := p.pdfOCR(ctx, fileBasename(path), rawBytes)
+		if callErr == nil && len(strings.TrimSpace(aiText)) >= 10 {
+			return strings.TrimSpace(aiText), nil
+		}
+		aiErr = callErr
+		if callErr != nil {
+			slog.Warn("Direct OpenRouter PDF extraction failed", "error", callErr)
+		}
 	}
 
-	if len(ocrText) < 10 {
-		return "", fmt.Errorf("неможливо розпізнати текст у PDF (можливо документ порожній або надто поганої якості)")
+	if _, lookErr := exec.LookPath("pdftoppm"); lookErr == nil {
+		slog.Info("Falling back to local pdftoppm OCR", "path", path)
+		ocrText, ocrErr := p.extractTextOCR(ctx, path)
+		if ocrErr == nil && len(strings.TrimSpace(ocrText)) >= 10 {
+			return strings.TrimSpace(ocrText), nil
+		}
+		if ocrErr != nil {
+			return "", fmt.Errorf("помилка OCR розпізнавання: %w", ocrErr)
+		}
 	}
 
-	return ocrText, nil
+	if aiErr != nil {
+		return "", fmt.Errorf("помилка розпізнавання PDF через OpenRouter AI: %w", aiErr)
+	}
+	return "", fmt.Errorf("неможливо розпізнати текст у PDF (документ не містить текстового шару, а локальний pdftoppm не встановлено)")
 }
 
 func extractDigitalText(path string) (string, error) {

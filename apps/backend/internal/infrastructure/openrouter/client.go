@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -295,11 +296,26 @@ type orContentPart struct {
 	Type     string      `json:"type"`
 	Text     string      `json:"text,omitempty"`
 	ImageURL *orImageURL `json:"image_url,omitempty"`
+	File     *orFilePart `json:"file,omitempty"`
 }
 
 type orImageURL struct {
 	URL    string `json:"url"`
 	Detail string `json:"detail,omitempty"`
+}
+
+type orFilePart struct {
+	Filename string `json:"filename"`
+	FileData string `json:"file_data"`
+}
+
+type orPDFPlugin struct {
+	Engine string `json:"engine"`
+}
+
+type orPlugin struct {
+	ID  string       `json:"id"`
+	PDF *orPDFPlugin `json:"pdf,omitempty"`
 }
 
 type orRequest struct {
@@ -308,6 +324,7 @@ type orRequest struct {
 	Stream         bool        `json:"stream,omitempty"`
 	MaxTokens      int         `json:"max_tokens,omitempty"`
 	ResponseFormat *orFormat   `json:"response_format,omitempty"`
+	Plugins        []orPlugin  `json:"plugins,omitempty"`
 }
 
 type orFormat struct {
@@ -561,6 +578,63 @@ func (c *Client) CompleteVision(ctx context.Context, modelID, prompt string, ima
 		MaxTokens: 2048,
 	}
 
+	return c.executeMultimodalRequest(ctx, targetModel, reqBody)
+}
+
+// ExtractPDFText sends a PDF document directly to OpenRouter using the multimodal
+// "file" content block (no local pdftoppm/tesseract needed). If OpenRouter's default
+// engine returns HTTP 402 (e.g. mistral-ocr on a $0 balance), it retries with the
+// free "cloudflare-ai" file-parser engine.
+func (c *Client) ExtractPDFText(ctx context.Context, filename string, pdfBytes []byte) (string, error) {
+	if len(pdfBytes) == 0 {
+		return "", fmt.Errorf("empty PDF file")
+	}
+
+	targetModel, err := c.ResolveEffectiveModel(ctx, true)
+	if err != nil {
+		targetModel, err = c.ResolveEffectiveModel(ctx, false)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	if strings.TrimSpace(filename) == "" {
+		filename = "document.pdf"
+	}
+	dataURL := "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(pdfBytes)
+
+	parts := []orContentPart{
+		{
+			Type: "text",
+			Text: "Extract and transcribe all readable text from this PDF document accurately in the original language, preserving headings and tables cleanly. Return only the extracted text without extra commentary.",
+		},
+		{
+			Type: "file",
+			File: &orFilePart{
+				Filename: filename,
+				FileData: dataURL,
+			},
+		},
+	}
+
+	reqBody := orRequest{
+		Model: targetModel,
+		Messages: []orMessage{
+			{Role: "user", Content: parts},
+		},
+		MaxTokens: 8192,
+	}
+
+	text, err := c.executeMultimodalRequest(ctx, targetModel, reqBody)
+	if err != nil && strings.Contains(err.Error(), "402") {
+		slog.Info("OpenRouter PDF default engine returned 402, retrying with cloudflare-ai free engine", "model", targetModel)
+		reqBody.Plugins = []orPlugin{{ID: "file-parser", PDF: &orPDFPlugin{Engine: "cloudflare-ai"}}}
+		return c.executeMultimodalRequest(ctx, targetModel, reqBody)
+	}
+	return text, err
+}
+
+func (c *Client) executeMultimodalRequest(ctx context.Context, targetModel string, reqBody orRequest) (string, error) {
 	jsonData, err := json.Marshal(reqBody)
 	if err != nil {
 		return "", err
@@ -592,10 +666,10 @@ func (c *Client) CompleteVision(ctx context.Context, modelID, prompt string, ima
 	}
 	if orResp.Error != nil {
 		c.health.RecordTransientFailure(targetModel, fmt.Sprintf("%v", orResp.Error.Code), orResp.Error.Message, 15*time.Second, time.Now())
-		return "", fmt.Errorf("openrouter vision error %v: %s", orResp.Error.Code, orResp.Error.Message)
+		return "", fmt.Errorf("openrouter multimodal error %v: %s", orResp.Error.Code, orResp.Error.Message)
 	}
 	if len(orResp.Choices) == 0 {
-		return "", fmt.Errorf("openrouter vision returned empty choices")
+		return "", fmt.Errorf("openrouter multimodal returned empty choices")
 	}
 
 	c.health.RecordSuccess(targetModel, time.Now(), float64(time.Since(started).Milliseconds()))

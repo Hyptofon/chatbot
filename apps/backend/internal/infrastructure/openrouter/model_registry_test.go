@@ -3,9 +3,11 @@ package openrouter
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -170,6 +172,69 @@ func TestStreamAnswerHandlesEmbeddedSSEErrorAndModelOverride(t *testing.T) {
 	h := client.HealthRegistry().GetHealth("custom/vision:free", time.Now())
 	if h == nil || h.State != AvailabilityRemoved {
 		t.Fatalf("expected health state removed, got %+v", h)
+	}
+}
+
+func TestExtractPDFTextRetriesWithCloudflareAIOn402(t *testing.T) {
+	chatCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"data":[{"id":"google/gemini-2.0-flash-exp:free","name":"Gemini Flash","context_length":100000,"pricing":{"prompt":"0","completion":"0"},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}}]}`))
+			return
+		}
+		chatCalls++
+		var payload struct {
+			Messages []struct {
+				Content []struct {
+					Type string `json:"type"`
+					File *struct {
+						Filename string `json:"filename"`
+						FileData string `json:"file_data"`
+					} `json:"file"`
+				} `json:"content"`
+			} `json:"messages"`
+			Plugins []struct {
+				ID  string `json:"id"`
+				PDF *struct {
+					Engine string `json:"engine"`
+				} `json:"pdf"`
+			} `json:"plugins"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Fatalf("decode payload: %v", err)
+		}
+		if len(payload.Messages) == 0 || len(payload.Messages[0].Content) < 2 || payload.Messages[0].Content[1].Type != "file" {
+			t.Fatalf("expected multimodal file block, got %+v", payload)
+		}
+		if !strings.HasPrefix(payload.Messages[0].Content[1].File.FileData, "data:application/pdf;base64,") {
+			t.Fatalf("expected pdf data URL")
+		}
+		if chatCalls == 1 {
+			w.WriteHeader(http.StatusPaymentRequired)
+			w.Write([]byte(`{"error":{"code":402,"message":"mistral-ocr requires credits"}}`))
+			return
+		}
+		if len(payload.Plugins) == 0 || payload.Plugins[0].PDF == nil || payload.Plugins[0].PDF.Engine != "cloudflare-ai" {
+			t.Fatalf("expected cloudflare-ai plugin fallback on retry, got %+v", payload.Plugins)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"choices":[{"message":{"content":"Розпізнаний текст документа"}}]}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient("sk-test")
+	client.SetEndpointsForTest(srv.URL+"/models", srv.URL+"/chat")
+
+	text, err := client.ExtractPDFText(context.Background(), "scan.pdf", []byte("%PDF-1.4 fake bytes"))
+	if err != nil {
+		t.Fatalf("ExtractPDFText failed: %v", err)
+	}
+	if text != "Розпізнаний текст документа" {
+		t.Fatalf("unexpected extracted text: %q", text)
+	}
+	if chatCalls != 2 {
+		t.Fatalf("expected 2 calls (initial + cloudflare-ai fallback), got %d", chatCalls)
 	}
 }
 
