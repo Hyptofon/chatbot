@@ -1,20 +1,12 @@
 "use client";
-import { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import { Bot, ChevronDown, Cpu, Eye, LogIn, Moon, RotateCcw, Sun } from "lucide-react";
+import { useState, useCallback, useRef, useEffect } from "react";
+import { Bot, LogIn, Moon, RotateCcw, Sun } from "lucide-react";
 import type { Language, Source, SuggestedQuestion } from "./api";
-import { streamChat, fetchSuggestions, fetchPublicModels } from "./api";
+import { streamChat, fetchSuggestions } from "./api";
 import type { ChatMessage } from "./types";
 import { generateId } from "./types";
 import { MessageList } from "./MessageList";
 import { MessageInput } from "./MessageInput";
-import { ModelPickerModal } from "./ModelPickerModal";
-import {
-  type OpenRouterModelInfo,
-  type OpenRouterModelsResponse,
-  getAvailabilityMeta,
-  loadModelUserPreferences,
-  saveModelUserPreferences,
-} from "@/types/openrouter";
 import "./chatbot.css";
 
 const STORAGE_KEY_LANG = "cb_language";
@@ -81,15 +73,6 @@ export default function ChatApp() {
   const [rateLimit, setRateLimit] = useState<RateLimitState>({ blocked: false, retryAfterSec: 0 });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<SuggestedQuestion[]>([]);
-  const [modelCatalog, setModelCatalog] = useState<OpenRouterModelsResponse | null>(null);
-  const [modelsLoading, setModelsLoading] = useState(false);
-  const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  const [selectedModelOverride, setSelectedModelOverride] = useState<string>(() =>
-    loadModelUserPreferences().chatOverrideModelId
-  );
-  const [favoriteModels, setFavoriteModels] = useState<string[]>(() =>
-    loadModelUserPreferences().favorites
-  );
 
   const sessionIdRef = useRef<string | null>(null);
   const getSessionId = () => {
@@ -156,64 +139,6 @@ export default function ChatApp() {
       active = false;
     };
   }, [language]);
-
-  const refreshModelsCatalog = useCallback(async () => {
-    setModelsLoading(true);
-    try {
-      const res = await fetchPublicModels();
-      if (res) setModelCatalog(res);
-    } finally {
-      setModelsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshModelsCatalog();
-  }, [refreshModelsCatalog]);
-
-  const handleSelectChatModel = useCallback((modelId: string) => {
-    setSelectedModelOverride(modelId);
-    const prefs = loadModelUserPreferences();
-    saveModelUserPreferences({
-      ...prefs,
-      chatOverrideModelId: modelId,
-      recentlyUsed: modelId
-        ? [modelId, ...prefs.recentlyUsed.filter((x) => x !== modelId)].slice(0, 8)
-        : prefs.recentlyUsed,
-    });
-  }, []);
-
-  const handleToggleFavoriteModel = useCallback((modelId: string) => {
-    setFavoriteModels((prev) => {
-      const next = prev.includes(modelId) ? prev.filter((x) => x !== modelId) : [...prev, modelId];
-      const prefs = loadModelUserPreferences();
-      saveModelUserPreferences({ ...prefs, favorites: next });
-      return next;
-    });
-  }, []);
-
-  const activeModelDisplay: OpenRouterModelInfo | null = useMemo(() => {
-    if (!modelCatalog) return null;
-    if (selectedModelOverride) {
-      const found = modelCatalog.models.find((m) => m.id === selectedModelOverride);
-      if (found) return found;
-      return {
-        id: selectedModelOverride,
-        name: selectedModelOverride,
-        context_length: 0,
-        pricing: { prompt: 0, completion: 0 },
-        supports_vision: false,
-        supports_text: true,
-        supports_interactive_streaming: false,
-        is_batch_only: false,
-        availability_state: modelCatalog.source === "api" ? "removed" : "unverified",
-        is_free: false,
-        pricing_tier: "UNKNOWN",
-        pricing_verified: false,
-      };
-    }
-    return modelCatalog.active_model ?? null;
-  }, [modelCatalog, selectedModelOverride]);
 
   useEffect(() => {
     if (!rateLimit.blocked) return;
@@ -313,22 +238,19 @@ export default function ChatApp() {
               setErrorMsg(language === "uk" ? `Помилка: ${message}` : `Error: ${message}`);
             }
             setIsLoading(false);
-            void refreshModelsCatalog();
           },
           onDone: () => {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, isStreaming: false } : m))
             );
             setIsLoading(false);
-            void refreshModelsCatalog();
           },
-        },
-        selectedModelOverride || undefined
+        }
       );
 
       abortRef.current = ctrl;
     },
-    [inputValue, isLoading, language, rateLimit.blocked, selectedModelOverride, refreshModelsCatalog]
+    [inputValue, isLoading, language, rateLimit.blocked]
   );
 
   const handleRetry = useCallback(() => {
@@ -496,48 +418,6 @@ export default function ChatApp() {
       {/* Bottom Input Dock */}
       <footer className="cb-dock">
         <div className="cb-dock__inner">
-          <div className="cb-model-bar">
-            {(() => {
-              const avail = getAvailabilityMeta(activeModelDisplay?.availability_state, language);
-              const dotClass =
-                avail.tone === "green"
-                  ? "cb-model-dot--green"
-                  : avail.tone === "yellow"
-                    ? "cb-model-dot--yellow"
-                    : avail.tone === "red"
-                      ? "cb-model-dot--red"
-                      : "cb-model-dot--blue";
-              const modelTitle =
-                activeModelDisplay?.name ||
-                modelCatalog?.resolved_active_model_id ||
-                (language === "uk" ? "Завантаження моделі..." : "Loading model...");
-
-              return (
-                <button
-                  type="button"
-                  className="cb-model-pill"
-                  onClick={() => setModelPickerOpen(true)}
-                  title={
-                    language === "uk"
-                      ? "Натисніть, щоб вибрати модель OpenRouter"
-                      : "Click to choose OpenRouter model"
-                  }
-                >
-                  <span className={`cb-model-dot ${dotClass}`} aria-hidden="true" />
-                  <Cpu size={13} className="shrink-0 opacity-75" />
-                  <span className="cb-model-pill__name">{modelTitle}</span>
-                  <span className="cb-model-pill__status">{avail.label}</span>
-                  {activeModelDisplay?.supports_vision && (
-                    <span className="cb-model-pill__vision" title="Supports Vision (images)">
-                      <Eye size={11} /> Vision
-                    </span>
-                  )}
-                  <ChevronDown size={13} className="shrink-0 opacity-70" />
-                </button>
-              );
-            })()}
-          </div>
-
           <MessageInput
             value={inputValue}
             onChange={setInputValue}
@@ -547,19 +427,6 @@ export default function ChatApp() {
           />
         </div>
       </footer>
-
-      <ModelPickerModal
-        open={modelPickerOpen}
-        onClose={() => setModelPickerOpen(false)}
-        language={language}
-        catalog={modelCatalog}
-        selectedOverrideId={selectedModelOverride}
-        favorites={favoriteModels}
-        onSelectModel={handleSelectChatModel}
-        onToggleFavorite={handleToggleFavoriteModel}
-        onRefresh={() => void refreshModelsCatalog()}
-        refreshing={modelsLoading}
-      />
     </div>
   );
 }
