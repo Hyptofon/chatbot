@@ -70,6 +70,24 @@ func (p *PDFExtractor) SetPDFRangeOCR(fn PDFRangeOCRFunc) {
 	p.pdfRangeOCR = fn
 }
 
+// InspectPDFDigitalLayer inspects each page's local digital text layer without triggering external OCR.
+func InspectPDFDigitalLayer(path string) (totalPages, digitalPages, needOCRPages, digitalChars int, err error) {
+	numPages, perPage, openErr := extractDigitalPages(path)
+	if openErr != nil {
+		return 0, 0, 0, 0, openErr
+	}
+	for p := 1; p <= numPages; p++ {
+		txt := perPage[p]
+		digitalChars += len([]rune(txt))
+		if IsPageTextReadable(txt) {
+			digitalPages++
+		} else {
+			needOCRPages++
+		}
+	}
+	return numPages, digitalPages, needOCRPages, digitalChars, nil
+}
+
 // ExtractText extracts layout-aware text from the PDF at path.
 func (p *PDFExtractor) ExtractText(ctx context.Context, path string) (string, error) {
 	report, err := p.ExtractDetailed(ctx, path)
