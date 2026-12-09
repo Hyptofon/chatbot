@@ -61,9 +61,15 @@ type Message struct {
 
 // Source identifies a document chunk that was used as context for an answer.
 type Source struct {
-	DocumentName string  `json:"document_name"`         // Human-readable document filename.
-	Score        float32 `json:"score"`                 // Cosine similarity score from vector search (0.0–1.0).
-	PageNumber   int     `json:"page_number,omitempty"` // Chunk index within the document.
+	DocumentID      string  `json:"document_id,omitempty"`      // Stable document identifier.
+	DocumentVersion int     `json:"document_version,omitempty"` // Document index version.
+	DocumentName    string  `json:"document_name"`              // Human-readable document filename.
+	Score           float32 `json:"score"`                      // Relevance score (cosine or fused).
+	PageNumber      int     `json:"page_number,omitempty"`      // 1-based physical page start (0 if unpaginated).
+	PageEnd         int     `json:"page_end,omitempty"`         // 1-based physical page end (0 if unpaginated).
+	ChunkIndex      int     `json:"chunk_index,omitempty"`      // 1-based sequential chunk ordinal within version.
+	HeadingPath     string  `json:"heading_path,omitempty"`     // Hierarchical section breadcrumb.
+	SourceReference string  `json:"source_reference,omitempty"` // Structural or page reference.
 }
 
 // JobStatus represents the lifecycle state of an asynchronous document upload job.
@@ -136,20 +142,59 @@ type Document struct {
 	ChunkCount int       `json:"chunk_count"` // Number of chunks in the document.
 }
 
-// Chunk represents a text segment of a document, suitable for embedding and vector storage.
-type Chunk struct {
-	ID           string            `json:"id"`            // Deterministic SHA-256-based ID.
-	DocumentID   string            `json:"document_id"`   // Parent document UUID.
-	DocumentName string            `json:"document_name"` // Human-readable document filename.
-	Text         string            `json:"text"`          // Chunk text content (~1400 chars target).
-	PageNumber   int               `json:"page_number"`   // Sequential chunk index (1-based).
-	Metadata     map[string]string `json:"metadata"`      // Key-value pairs: doc_type, language.
+// ParentBlock represents a higher-level logical document unit (section or full table)
+// containing one or more child chunks for hierarchical parent-child retrieval and reconstruction.
+type ParentBlock struct {
+	ID              string    `json:"id"`                         // Deterministic block ID.
+	DocumentID      string    `json:"document_id"`                // Parent document UUID.
+	DocumentVersion int       `json:"document_version"`           // Index version (1-based).
+	DocumentName    string    `json:"document_name"`              // Human-readable document filename.
+	SectionID       string    `json:"section_id,omitempty"`       // Structural section identifier.
+	TableID         string    `json:"table_id,omitempty"`         // Table identifier when block_type == "table".
+	BlockType       string    `json:"block_type"`                 // section | table | list | text.
+	HeadingPath     string    `json:"heading_path,omitempty"`     // Hierarchical breadcrumb (e.g. "2. Перелік > 2.1. Перелік").
+	PageStart       int       `json:"page_start"`                 // 1-based start physical page (0 if unpaginated).
+	PageEnd         int       `json:"page_end"`                   // 1-based end physical page (0 if unpaginated).
+	OrderIndex      int       `json:"order_index"`                // 1-based order of block in document.
+	Text            string    `json:"text"`                       // Clean reconstructed logical block text.
+	Language        Language  `json:"language,omitempty"`         // Primary language code.
+	SourceReference string    `json:"source_reference,omitempty"` // Human-readable reference (e.g. "pp. 8-9, 2.1").
+	CreatedAt       time.Time `json:"created_at,omitempty"`
 }
 
-// SearchResult pairs a Chunk with its cosine similarity score from vector search.
+// Chunk represents a text segment of a document, suitable for embedding and vector storage.
+type Chunk struct {
+	ID              string            `json:"id"`                         // Deterministic SHA-256-based ID.
+	DocumentID      string            `json:"document_id"`                // Parent document UUID.
+	DocumentVersion int               `json:"document_version,omitempty"` // Index version (1-based).
+	DocumentName    string            `json:"document_name"`              // Human-readable document filename.
+	Text            string            `json:"text"`                       // Original clean chunk text without synthetic breadcrumb prefix.
+	RetrievalText   string            `json:"retrieval_text,omitempty"`   // Context-enriched text (breadcrumbs/table header) for embedding & FTS.
+	PageNumber      int               `json:"page_number"`                // 1-based physical page start (0 if unpaginated).
+	PageStart       int               `json:"page_start,omitempty"`       // 1-based physical page start (0 if unpaginated).
+	PageEnd         int               `json:"page_end,omitempty"`         // 1-based physical page end (0 if unpaginated).
+	ChunkIndex      int               `json:"chunk_index,omitempty"`      // 1-based sequential chunk index within document version.
+	SectionID       string            `json:"section_id,omitempty"`       // Enclosing structural section ID.
+	ParentID        string            `json:"parent_id,omitempty"`        // Owning ParentBlock ID.
+	TableID         string            `json:"table_id,omitempty"`         // Owning Table ID when chunk holds table rows.
+	BlockType       string            `json:"block_type,omitempty"`       // text | table | list | section.
+	HeadingPath     string            `json:"heading_path,omitempty"`     // Hierarchical section breadcrumb.
+	Language        string            `json:"language,omitempty"`         // Detected language code.
+	ContentHash     string            `json:"content_hash,omitempty"`     // SHA-256 of clean Text.
+	EmbeddingModel  string            `json:"embedding_model,omitempty"`  // Embedding model used to index this chunk.
+	SourceReference string            `json:"source_reference,omitempty"` // Human-readable location reference.
+	Metadata        map[string]string `json:"metadata"`                   // Key-value pairs: doc_type, language, etc.
+}
+
+// SearchResult pairs a Chunk with its cosine similarity or fused relevance score.
 type SearchResult struct {
-	Chunk Chunk   // The matched document chunk.
-	Score float32 // Cosine similarity (0.0–1.0), higher is more relevant.
+	Chunk        Chunk   // The matched document chunk.
+	Score        float32 // Normalized relevance/cosine score (0.0–1.0), higher is more relevant.
+	DenseScore   float32 // Raw cosine similarity from dense vector channel (when available).
+	LexicalScore float32 // Score from PostgreSQL FTS channel (when available).
+	RerankScore  float32 // Score from reranker (when applied).
+	RRFScore     float32 // Reciprocal Rank Fusion score (when hybrid-fused).
+	Channel      string  // Origin channel tag: dense, lexical, hybrid, parent, neighbor, table.
 }
 
 // Sentinel errors used across layers for typed error handling.
@@ -196,14 +241,15 @@ type AuditEntry struct {
 
 // DocumentRecord is the full document model with uploader identity and LLM-generated summary.
 type DocumentRecord struct {
-	ID         string    `json:"id"`                // Unique document identifier.
-	Filename   string    `json:"filename"`          // Document filename.
-	DocType    string    `json:"doc_type"`          // Document type.
-	Language   Language  `json:"language"`          // Document language.
-	ChunkCount int       `json:"chunk_count"`       // Number of chunks in the document.
-	Summary    string    `json:"summary,omitempty"` // LLM-generated summary.
-	UploadedBy string    `json:"uploaded_by"`       // Admin who uploaded the document.
-	UploadedAt time.Time `json:"uploaded_at"`       // Timestamp when the document was uploaded.
+	ID            string    `json:"id"`                       // Unique document identifier.
+	Filename      string    `json:"filename"`                 // Document filename.
+	DocType       string    `json:"doc_type"`                 // Document type.
+	Language      Language  `json:"language"`                 // Document language.
+	ChunkCount    int       `json:"chunk_count"`              // Number of chunks in the active version.
+	ActiveVersion int       `json:"active_version,omitempty"` // Currently active index version (>= 1).
+	Summary       string    `json:"summary,omitempty"`        // LLM-generated summary.
+	UploadedBy    string    `json:"uploaded_by"`              // Admin who uploaded the document.
+	UploadedAt    time.Time `json:"uploaded_at"`              // Timestamp when the document was uploaded.
 }
 
 // Role defines administrative access levels.
