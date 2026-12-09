@@ -47,8 +47,9 @@ type RetrievalDiagnostics struct {
 }
 
 var (
-	reCodeLike = regexp.MustCompile(`\b(?:[A-Za-z]{1,4}\d{1,4}|\d{1,3}\.\d{1,4}(?:\.\d{1,4})?)\b`)
-	reTableSep = regexp.MustCompile(`^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$`)
+	reCodeLike     = regexp.MustCompile(`\b(?:[A-Za-z]{1,4}\d{1,4}|\d{1,3}\.\d{1,4}(?:\.\d{1,4})?)\b`)
+	reTableSep     = regexp.MustCompile(`^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$`)
+	reListQuestion = regexp.MustCompile(`(?i)(?:^|[\s,?!:;.(])(?:які|який|яка|яке)\s+(?:\S+\s+){0,4}(?:доступн\S*|наявн\S*|передбачен\S*|входять|містяться|виклада\S*|існують|є)(?:$|[\s,?!:;.)])|\b(?:what|which)\s+(?:\S+\s+){0,4}(?:are\s+available|exist|included|offered|listed|covered)\b`)
 )
 
 // ClassifyQueryIntent analyzes universal syntactic/structural cues (never domain terms)
@@ -66,22 +67,28 @@ func ClassifyQueryIntent(query string) QueryPlan {
 	// Universal multi-item / exhaustive list & table cues across languages/domains.
 	listCues := []string{
 		"всі ", "усі ", "всіх ", "усіх ", "повний", "повна", "повне", "перелік", "список",
-		"таблиц", "які є", "які бувають", "які доступні", "для кожної", "для кожного",
+		"таблиц", "які є", "які бувають", "які доступні", "для кожн", "по кожн",
 		"all ", "every ", "complete list", "full list", "list all", "what are all",
 		"table", "schedule", "for each", "breakdown",
 	}
-	for _, cue := range listCues {
-		if strings.Contains(lower, cue) {
-			plan.Intent = IntentExhaustiveList
-			plan.NeedFullStructure = true
-			plan.FetchK = 32
-			break
+	matchedList := reListQuestion.MatchString(lower)
+	if !matchedList {
+		for _, cue := range listCues {
+			if strings.Contains(lower, cue) {
+				matchedList = true
+				break
+			}
 		}
 	}
+	if matchedList {
+		plan.Intent = IntentExhaustiveList
+		plan.NeedFullStructure = true
+		plan.FetchK = 36
+	}
 
-	// Multi-document / comparative structure cues.
+	// Multi-document / comparative structure cues (prefix "кожн" covers кожна/кожної/кожній/кожного).
 	multiCues := []string{
-		"кожної", "кожного", "обидва", "обидві", "порівняй", "різниця між", "відмінност",
+		"кожн", "обох", "обидв", "порівняй", "різниця між", "відмінност",
 		"compare", "difference between", "versus", "vs ", "each ", "both ", "across all",
 	}
 	for _, cue := range multiCues {
@@ -90,8 +97,8 @@ func ClassifyQueryIntent(query string) QueryPlan {
 			if plan.Intent == IntentFact {
 				plan.Intent = IntentMultiDocCompare
 			}
-			if plan.FetchK < 32 {
-				plan.FetchK = 32
+			if plan.FetchK < 36 {
+				plan.FetchK = 36
 			}
 			break
 		}
@@ -205,7 +212,7 @@ func expandStructuralResults(
 	topScore := candidates[0].Score
 	seedLimit := 6
 	if plan.NeedFullStructure || plan.NeedMultiDocBalance {
-		seedLimit = 12
+		seedLimit = 16
 	}
 	if seedLimit > len(candidates) {
 		seedLimit = len(candidates)

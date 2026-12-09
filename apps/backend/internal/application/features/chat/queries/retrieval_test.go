@@ -196,3 +196,20 @@ func TestReranker_UTF8SafeTruncationAndBlendedScore(t *testing.T) {
 		t.Errorf("expected chunk 2 reranked first, got %s", out[0].Chunk.ID)
 	}
 }
+
+func TestClassifyQueryIntent_CyrillicWordBoundariesAndUniversalMultiDoc(t *testing.T) {
+	queries := []string{
+		"Які предмети доступні на кожній спеціальності?",
+		"Які умови передбачені в обох договорах?",
+		"What services are available for each tier?",
+	}
+	for _, q := range queries {
+		plan := ClassifyQueryIntent(q)
+		if !plan.NeedFullStructure {
+			t.Errorf("query %q expected NeedFullStructure=true, got %+v", q, plan)
+		}
+		if !plan.NeedMultiDocBalance {
+			t.Errorf("query %q expected NeedMultiDocBalance=true, got %+v", q, plan)
+		}
+	}
+}

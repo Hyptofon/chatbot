@@ -361,15 +361,21 @@ func (v *VectorStore) HybridSearch(ctx context.Context, query string, topK int) 
 	return v.HybridSearchRRF(ctx, query, topK)
 }
 
-// HybridSearchRRF executes dense vector similarity and PostgreSQL GIN FTS channels in parallel,
-// then combines them with Reciprocal Rank Fusion (RRF).
+// HybridSearchRRF executes balanced dense vector similarity and PostgreSQL GIN FTS
+// channels in parallel (capping per-document slots before global cutoff so repeated
+// document headers cannot crowd out relevant tables from other documents), then combines
+// them with Reciprocal Rank Fusion (RRF).
 func (v *VectorStore) HybridSearchRRF(ctx context.Context, query string, topK int) ([]domain.SearchResult, error) {
 	if topK <= 0 {
 		topK = 10
 	}
 	candidateLimit := topK * 2
-	if candidateLimit < 24 {
-		candidateLimit = 24
+	if candidateLimit < 32 {
+		candidateLimit = 32
+	}
+	perDocCap := 12
+	if topK > 24 {
+		perDocCap = 14
 	}
 
 	var (
@@ -383,11 +389,11 @@ func (v *VectorStore) HybridSearchRRF(ctx context.Context, query string, topK in
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		denseRes, denseErr = v.DenseSearch(ctx, query, candidateLimit)
+		denseRes, denseErr = v.denseSearchBalanced(ctx, query, perDocCap, candidateLimit)
 	}()
 	go func() {
 		defer wg.Done()
-		lexRes, lexErr = v.LexicalSearch(ctx, query, candidateLimit)
+		lexRes, lexErr = v.lexicalSearchBalanced(ctx, query, perDocCap, candidateLimit)
 	}()
 	wg.Wait()
 
@@ -404,6 +410,78 @@ func (v *VectorStore) HybridSearchRRF(ctx context.Context, query string, topK in
 	}
 
 	return FuseRRF(denseRes, lexRes, rrfK, rrfDenseWeight, rrfLexicalWeight, topK), nil
+}
+
+// search using vector similarity + PostgreSQL GIN FTS with Reciprocal Rank Fusion (RRF)
+func (v *VectorStore) denseSearchBalanced(ctx context.Context, query string, perDocCap, totalLimit int) ([]domain.SearchResult, error) {
+	vec, err := v.embedder.Embed(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("pgvector: embed query: %w", err)
+	}
+	vecLit := pgvector.NewVector(vec)
+
+	rows, err := v.db.QueryContext(ctx, `
+		WITH ranked AS (
+			SELECT id, document_id, document_version, document_name, text, retrieval_text,
+			       page_number, page_start, page_end, chunk_index,
+			       section_id, parent_id, table_id, block_type, heading_path,
+			       language, content_hash, embedding_model, source_reference, metadata,
+			       1 - (embedding <=> $1) AS score,
+			       ROW_NUMBER() OVER (PARTITION BY document_id ORDER BY embedding <=> $1, chunk_index ASC) AS doc_rn
+			FROM document_chunks
+			WHERE is_active = TRUE
+		)
+		SELECT id, document_id, document_version, document_name, text, retrieval_text,
+		       page_number, page_start, page_end, chunk_index,
+		       section_id, parent_id, table_id, block_type, heading_path,
+		       language, content_hash, embedding_model, source_reference, metadata,
+		       score
+		FROM ranked
+		WHERE doc_rn <= $2
+		ORDER BY score DESC, document_id ASC, chunk_index ASC
+		LIMIT $3
+	`, vecLit, perDocCap, totalLimit)
+	if err != nil {
+		return nil, fmt.Errorf("pgvector: balanced dense search: %w", err)
+	}
+	defer rows.Close()
+	return scanScoredChunks(rows, "dense")
+}
+
+// search using PostgreSQL GIN FTS with Reciprocal Rank Fusion (RRF)
+func (v *VectorStore) lexicalSearchBalanced(ctx context.Context, query string, perDocCap, totalLimit int) ([]domain.SearchResult, error) {
+	tsQuery := BuildPostgresTSQuery(query)
+	if tsQuery == "" {
+		return nil, nil
+	}
+	rows, err := v.db.QueryContext(ctx, `
+		WITH q AS (SELECT to_tsquery('simple', $1) AS tsq),
+		ranked AS (
+			SELECT c.id, c.document_id, c.document_version, c.document_name, c.text, c.retrieval_text,
+			       c.page_number, c.page_start, c.page_end, c.chunk_index,
+			       c.section_id, c.parent_id, c.table_id, c.block_type, c.heading_path,
+			       c.language, c.content_hash, c.embedding_model, c.source_reference, c.metadata,
+			       ts_rank_cd(c.fts_vector, q.tsq, 32)::float8 AS score,
+			       ROW_NUMBER() OVER (PARTITION BY c.document_id ORDER BY ts_rank_cd(c.fts_vector, q.tsq, 32) DESC, c.chunk_index ASC) AS doc_rn
+			FROM document_chunks c, q
+			WHERE c.is_active = TRUE
+			  AND c.fts_vector @@ q.tsq
+		)
+		SELECT id, document_id, document_version, document_name, text, retrieval_text,
+		       page_number, page_start, page_end, chunk_index,
+		       section_id, parent_id, table_id, block_type, heading_path,
+		       language, content_hash, embedding_model, source_reference, metadata,
+		       score
+		FROM ranked
+		WHERE doc_rn <= $2
+		ORDER BY score DESC, document_id ASC, chunk_index ASC
+		LIMIT $3
+	`, tsQuery, perDocCap, totalLimit)
+	if err != nil {
+		return nil, fmt.Errorf("pgvector: balanced lexical search: %w", err)
+	}
+	defer rows.Close()
+	return scanScoredChunks(rows, "lexical")
 }
 
 // GetParentBlocksByIDs fetches logical parent sections/tables for matched child chunks.
