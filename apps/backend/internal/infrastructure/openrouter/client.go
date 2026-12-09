@@ -171,6 +171,11 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request, modelID str
 				return nil, ctx.Err()
 			}
 			req = req.Clone(ctx)
+			if req.GetBody != nil {
+				if freshBody, bodyErr := req.GetBody(); bodyErr == nil {
+					req.Body = freshBody
+				}
+			}
 		}
 		resp, err = c.httpClient.Do(req)
 		if err != nil {
@@ -335,7 +340,8 @@ type orFormat struct {
 
 type orResponse struct {
 	Choices []struct {
-		Message struct {
+		FinishReason string `json:"finish_reason"`
+		Message      struct {
 			Content string `json:"content"`
 		} `json:"message"`
 	} `json:"choices"`
@@ -347,7 +353,8 @@ type orResponse struct {
 
 type orStreamResponse struct {
 	Choices []struct {
-		Delta struct {
+		FinishReason string `json:"finish_reason"`
+		Delta        struct {
 			Content string `json:"content"`
 		} `json:"delta"`
 	} `json:"choices"`
@@ -502,10 +509,10 @@ func (c *Client) GenerateJSON(ctx context.Context, prompt string, result any) er
 		ResponseFormat: &orFormat{Type: "json_object"},
 	}
 
-	rawJSON, err := c.executeMultimodalRequest(ctx, modelID, reqBody)
+	rawJSON, _, err := c.executeMultimodalRequest(ctx, modelID, reqBody)
 	if err != nil && strings.Contains(err.Error(), "error 400") {
 		reqBody.ResponseFormat = nil
-		rawJSON, err = c.executeMultimodalRequest(ctx, modelID, reqBody)
+		rawJSON, _, err = c.executeMultimodalRequest(ctx, modelID, reqBody)
 	}
 	if err != nil {
 		return err
@@ -548,15 +555,21 @@ func (c *Client) CompleteVision(ctx context.Context, modelID, prompt string, ima
 		MaxTokens: 2048,
 	}
 
-	return c.executeMultimodalRequest(ctx, targetModel, reqBody)
+	text, _, err := c.executeMultimodalRequest(ctx, targetModel, reqBody)
+	return text, err
 }
 
-// ExtractPDFText sends a PDF document directly to OpenRouter using the multimodal
-// "file" content block (no local pdftoppm/tesseract needed). Multi-page PDFs (>4 pages)
-// are split in memory into 4-page batches via pdfcpu so long tables/curricula are never truncated.
-// If OpenRouter's default engine returns HTTP 402 (e.g. mistral-ocr on a $0 balance), it retries
-// with the free "cloudflare-ai" file-parser engine.
+// ErrExtractionTruncated indicates an AI extraction response stopped due to output token limits.
+var ErrExtractionTruncated = fmt.Errorf("extraction_truncated")
+
+// ExtractPDFText sends a full PDF document to OpenRouter using adaptive page batches.
 func (c *Client) ExtractPDFText(ctx context.Context, filename string, pdfBytes []byte) (string, error) {
+	return c.ExtractPDFRange(ctx, filename, pdfBytes, 1, 0)
+}
+
+// ExtractPDFRange extracts pages [pageStart..pageEnd] (or the full document if pageEnd <= 0)
+// using adaptive batching (starting at 4 pages, halving 4->2->1 on finish_reason="length" truncation).
+func (c *Client) ExtractPDFRange(ctx context.Context, filename string, pdfBytes []byte, pageStart, pageEnd int) (string, error) {
 	if len(pdfBytes) == 0 {
 		return "", fmt.Errorf("empty PDF file")
 	}
@@ -570,74 +583,101 @@ func (c *Client) ExtractPDFText(ctx context.Context, filename string, pdfBytes [
 		filename = "document.pdf"
 	}
 
-	batches := splitPDFIntoPageBatches(ctx, pdfBytes, 4)
-	if len(batches) <= 1 {
-		return c.extractPDFBatch(ctx, targetModel, filename, pdfBytes)
+	conf := model.NewDefaultConfiguration()
+	conf.ValidationMode = model.ValidationRelaxed
+	totalPages, pageCountErr := api.PageCount(ctx, bytes.NewReader(pdfBytes), conf)
+	if pageCountErr != nil {
+		// Synthetic test payloads or unparseable page trees cannot be split by pdfcpu:
+		// process directly only when caller requested the whole document (pageEnd <= 0).
+		if pageEnd > 0 {
+			return "", fmt.Errorf("pdfcpu page count failed for range %d-%d: %w", pageStart, pageEnd, pageCountErr)
+		}
+		return c.extractPDFBatchChecked(ctx, targetModel, filename, pdfBytes, 1, 1)
+	}
+
+	if pageStart < 1 {
+		pageStart = 1
+	}
+	if pageEnd <= 0 || pageEnd > totalPages {
+		pageEnd = totalPages
+	}
+	if pageStart > pageEnd {
+		return "", fmt.Errorf("invalid page range %d-%d (total=%d)", pageStart, pageEnd, totalPages)
+	}
+
+	return c.extractRangeAdaptive(ctx, targetModel, filename, pdfBytes, conf, pageStart, pageEnd, 4)
+}
+
+func (c *Client) extractRangeAdaptive(
+	ctx context.Context,
+	targetModel, filename string,
+	fullPDF []byte,
+	conf *model.Configuration,
+	startPage, endPage, batchSize int,
+) (string, error) {
+	if batchSize < 1 {
+		batchSize = 1
 	}
 
 	var combined strings.Builder
-	for i, batch := range batches {
-		partName := fmt.Sprintf("%s#p%d-%d", filename, batch.startPage, batch.endPage)
-		text, bErr := c.extractPDFBatch(ctx, targetModel, partName, batch.bytes)
-		if bErr != nil {
-			return "", fmt.Errorf("pages %d-%d: %w", batch.startPage, batch.endPage, bErr)
+	for s := startPage; s <= endPage; s += batchSize {
+		e := s + batchSize - 1
+		if e > endPage {
+			e = endPage
 		}
+
+		var sliceBuf bytes.Buffer
+		sel := []string{fmt.Sprintf("%d-%d", s, e)}
+		if trimErr := api.Trim(ctx, bytes.NewReader(fullPDF), &sliceBuf, sel, conf); trimErr != nil || sliceBuf.Len() == 0 {
+			return "", fmt.Errorf("pdfcpu trim pages %d-%d failed: %w", s, e, trimErr)
+		}
+
+		partName := fmt.Sprintf("%s#p%d-%d", filename, s, e)
+		text, err := c.extractPDFBatchChecked(ctx, targetModel, partName, sliceBuf.Bytes(), s, e)
+		if err != nil {
+			span := e - s + 1
+			if span > 1 {
+				slog.Warn("PDF batch incomplete/truncated, halving batch size",
+					"filename", filename, "pages", fmt.Sprintf("%d-%d", s, e), "error", err)
+				subText, subErr := c.extractRangeAdaptive(ctx, targetModel, filename, fullPDF, conf, s, e, span/2)
+				if subErr != nil {
+					return "", subErr
+				}
+				if subText != "" {
+					if combined.Len() > 0 {
+						combined.WriteString("\n\n")
+					}
+					combined.WriteString(subText)
+				}
+				continue
+			}
+			return "", fmt.Errorf("pages %d-%d: %w", s, e, err)
+		}
+
 		if strings.TrimSpace(text) != "" {
 			if combined.Len() > 0 {
 				combined.WriteString("\n\n")
 			}
 			combined.WriteString(strings.TrimSpace(text))
 		}
-		slog.Info("Extracted PDF page batch", "filename", filename, "batch", i+1, "total_batches", len(batches), "pages", fmt.Sprintf("%d-%d", batch.startPage, batch.endPage), "chars", len(text))
+		slog.Info("Extracted PDF page batch",
+			"filename", filename,
+			"pages", fmt.Sprintf("%d-%d", s, e),
+			"chars", len(text),
+		)
 	}
 	return combined.String(), nil
 }
 
-type pdfPageBatch struct {
-	startPage int
-	endPage   int
-	bytes     []byte
-}
-
-func splitPDFIntoPageBatches(ctx context.Context, pdfBytes []byte, batchSize int) []pdfPageBatch {
-	if batchSize <= 0 {
-		batchSize = 4
-	}
-	conf := model.NewDefaultConfiguration()
-	conf.ValidationMode = model.ValidationRelaxed
-
-	pageCount, err := api.PageCount(ctx, bytes.NewReader(pdfBytes), conf)
-	if err != nil || pageCount <= batchSize {
-		return nil
-	}
-
-	var batches []pdfPageBatch
-	for start := 1; start <= pageCount; start += batchSize {
-		end := start + batchSize - 1
-		if end > pageCount {
-			end = pageCount
-		}
-		var buf bytes.Buffer
-		sel := []string{fmt.Sprintf("%d-%d", start, end)}
-		if trimErr := api.Trim(ctx, bytes.NewReader(pdfBytes), &buf, sel, conf); trimErr != nil || buf.Len() == 0 {
-			return nil
-		}
-		batches = append(batches, pdfPageBatch{
-			startPage: start,
-			endPage:   end,
-			bytes:     buf.Bytes(),
-		})
-	}
-	return batches
-}
-
-func (c *Client) extractPDFBatch(ctx context.Context, targetModel, filename string, pdfBytes []byte) (string, error) {
+func (c *Client) extractPDFBatchChecked(ctx context.Context, targetModel, filename string, pdfBytes []byte, pageStart, pageEnd int) (string, error) {
 	dataURL := "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(pdfBytes)
+	prompt := fmt.Sprintf("%s\n\nЦей фрагмент містить сторінки %d–%d документа (всього %d стор.). Нумеруй маркери [[PAGE N]] починаючи з [[PAGE %d]].",
+		domain.PDFExtractionPrompt, pageStart, pageEnd, pageEnd-pageStart+1, pageStart)
 
 	parts := []orContentPart{
 		{
 			Type: "text",
-			Text: domain.PDFExtractionPrompt,
+			Text: prompt,
 		},
 		{
 			Type: "file",
@@ -656,24 +696,41 @@ func (c *Client) extractPDFBatch(ctx context.Context, targetModel, filename stri
 		MaxTokens: 16384,
 	}
 
-	text, err := c.executeMultimodalRequest(ctx, targetModel, reqBody)
+	text, finishReason, err := c.executeMultimodalRequest(ctx, targetModel, reqBody)
 	if err != nil && strings.Contains(err.Error(), "402") {
 		slog.Info("OpenRouter PDF default engine returned 402, retrying with cloudflare-ai free engine", "model", targetModel)
 		reqBody.Plugins = []orPlugin{{ID: "file-parser", PDF: &orPDFPlugin{Engine: "cloudflare-ai"}}}
-		return c.executeMultimodalRequest(ctx, targetModel, reqBody)
+		text, finishReason, err = c.executeMultimodalRequest(ctx, targetModel, reqBody)
 	}
-	return text, err
+	if err != nil {
+		return "", err
+	}
+	if strings.EqualFold(finishReason, "length") {
+		return "", fmt.Errorf("%w: finish_reason=length for pages %d-%d", ErrExtractionTruncated, pageStart, pageEnd)
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", fmt.Errorf("empty extraction result for pages %d-%d", pageStart, pageEnd)
+	}
+	return ensurePageMarkers(text, pageStart, pageEnd), nil
 }
 
-func (c *Client) executeMultimodalRequest(ctx context.Context, targetModel string, reqBody orRequest) (string, error) {
+func ensurePageMarkers(text string, pageStart, _ int) string {
+	trimmed := strings.TrimSpace(text)
+	if pageStart <= 0 || strings.Contains(trimmed, "[[PAGE ") {
+		return trimmed
+	}
+	return fmt.Sprintf("[[PAGE %d]]\n%s", pageStart, trimmed)
+}
+
+func (c *Client) executeMultimodalRequest(ctx context.Context, targetModel string, reqBody orRequest) (string, string, error) {
 	jsonData, err := json.Marshal(reqBody)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.chatEndpoint, bytes.NewBuffer(jsonData))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.chatEndpoint, bytes.NewReader(jsonData))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
@@ -682,29 +739,29 @@ func (c *Client) executeMultimodalRequest(ctx context.Context, targetModel strin
 	started := time.Now()
 	resp, err := c.doWithRetry(ctx, req, targetModel, 2)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return "", c.recordHTTPError(targetModel, resp.StatusCode, resp.Header, body)
+		return "", "", c.recordHTTPError(targetModel, resp.StatusCode, resp.Header, body)
 	}
 
 	var orResp orResponse
 	if err := json.NewDecoder(resp.Body).Decode(&orResp); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if orResp.Error != nil {
 		c.health.RecordTransientFailure(targetModel, fmt.Sprintf("%v", orResp.Error.Code), orResp.Error.Message, 15*time.Second, time.Now())
-		return "", fmt.Errorf("openrouter multimodal error %v: %s", orResp.Error.Code, orResp.Error.Message)
+		return "", "", fmt.Errorf("openrouter multimodal error %v: %s", orResp.Error.Code, orResp.Error.Message)
 	}
 	if len(orResp.Choices) == 0 {
-		return "", fmt.Errorf("openrouter multimodal returned empty choices")
+		return "", "", fmt.Errorf("openrouter multimodal returned empty choices")
 	}
 
 	c.health.RecordSuccess(targetModel, time.Now(), float64(time.Since(started).Milliseconds()))
-	return strings.TrimSpace(orResp.Choices[0].Message.Content), nil
+	return strings.TrimSpace(orResp.Choices[0].Message.Content), strings.TrimSpace(orResp.Choices[0].FinishReason), nil
 }
 
 // ProbeModel performs a single minimal chat completion (max_tokens: 1) against OpenRouter

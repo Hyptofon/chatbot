@@ -71,11 +71,11 @@ func extractDOCX(path string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("open document.xml: %w", err)
 		}
-		defer rc.Close()
 
-		text, err := parseWordXML(rc)
-		if err != nil {
-			return "", fmt.Errorf("parse document.xml: %w", err)
+		text, parseErr := parseWordXML(rc)
+		_ = rc.Close()
+		if parseErr != nil {
+			return "", fmt.Errorf("parse document.xml: %w", parseErr)
 		}
 		textParts = append(textParts, text)
 	}
@@ -166,8 +166,10 @@ func extractXLSX(path string) (string, error) {
 		}
 
 		if text != "" {
+			sheetTitle := strings.TrimSuffix(filepath.Base(f.Name), ".xml")
+			result.WriteString(fmt.Sprintf("## %s\n", sheetTitle))
 			result.WriteString(text)
-			result.WriteString("\n")
+			result.WriteString("\n\n")
 		}
 	}
 

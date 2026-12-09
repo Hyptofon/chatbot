@@ -34,15 +34,16 @@ If the question is off-topic, respond: "Sorry, I can only answer questions about
 
 
 // PDFExtractionPrompt is the instruction sent to the LLM when extracting
-// raw text from PDF files. The LLM must return plain text with no markdown.
-const PDFExtractionPrompt = `Витягни ВЕСЬ текстовий вміст з цього PDF документа.
-Вимоги:
-- Поверни ТІЛЬКИ чистий текст без форматування markdown
-- Збережи структуру: заголовки, абзаци, списки, таблиці
-- Таблиці представ як текст з розділювачами " | " між колонками
-- НЕ додавай коментарі, пояснення чи анотації
-- НЕ пропускай жодного тексту
-- Збережи мову оригіналу (українська/англійська)`
+// layout-aware text and tables from PDF pages. Preserves headings, line-separated
+// Markdown tables, and [[PAGE N]] markers without inventing placeholder content.
+const PDFExtractionPrompt = `Витягни ВЕСЬ видимий текстовий вміст і таблиці з наданих сторінок PDF максимально точно мовою оригіналу.
+Обов'язкові правила форматування:
+- Перед початком кожної сторінки додай окремий рядок маркера: [[PAGE N]] (де N — реальний номер сторінки згідно з інструкцією діапазону)
+- Заголовки розділів та підрозділів форматуй як Markdown (#, ##, ###)
+- Таблиці форматуй як валідні Markdown-таблиці: кожен рядок таблиці ОБОВ'ЯЗКОВО з нового рядка (\n), ніколи не склеюй кілька рядків таблиці в один рядок
+- Зберігай назви, коди, цифри, заголовки колонок та примітки без перефразування та скорочень
+- Якщо фрагмент на скані справді нерозбірливий, познач його як [UNREADABLE], але НЕ вигадуй шаблонних рядків на кшталт "Навчальна дисципліна 5"
+- НЕ додавай вступних чи заключних коментарів від себе, поверни лише зміст документа`
 
 
 // MetadataExtractionPrompt is the instruction for extracting document metadata.

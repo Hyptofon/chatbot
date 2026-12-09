@@ -230,11 +230,32 @@ func TestExtractPDFTextRetriesWithCloudflareAIOn402(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExtractPDFText failed: %v", err)
 	}
-	if text != "Розпізнаний текст документа" {
+	if !strings.Contains(text, "Розпізнаний текст документа") || !strings.Contains(text, "[[PAGE 1]]") {
 		t.Fatalf("unexpected extracted text: %q", text)
 	}
 	if chatCalls != 2 {
 		t.Fatalf("expected 2 calls (initial + cloudflare-ai fallback), got %d", chatCalls)
+	}
+}
+
+func TestExtractPDFTextRejectsLengthTruncation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"data":[{"id":"google/gemini-2.0-flash-exp:free","name":"Gemini Flash","context_length":100000,"pricing":{"prompt":"0","completion":"0"},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}}]}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"content":"Partial output cut off"}}]}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient("sk-test")
+	client.SetEndpointsForTest(srv.URL+"/models", srv.URL+"/chat")
+
+	_, err := client.ExtractPDFText(context.Background(), "partial.pdf", []byte("%PDF-1.4 synthetic"))
+	if !errors.Is(err, ErrExtractionTruncated) {
+		t.Fatalf("expected ErrExtractionTruncated when finish_reason=length, got %v", err)
 	}
 }
 

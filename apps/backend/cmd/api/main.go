@@ -102,6 +102,7 @@ func main() {
 	chunkr := chunker.NewChunker()
 	pdfExtractor := parser.NewPDFExtractor()
 	pdfExtractor.SetPDFOCR(orClient.ExtractPDFText)
+	pdfExtractor.SetPDFRangeOCR(orClient.ExtractPDFRange)
 	pdfExtractor.SetVisionOCR(func(ctx context.Context, imageDataURLs []string) (string, error) {
 		return orClient.CompleteVision(
 			ctx,
