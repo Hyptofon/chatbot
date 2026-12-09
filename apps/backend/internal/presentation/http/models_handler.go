@@ -21,9 +21,15 @@ const (
 // ModelsHandler exposes OpenRouter model catalog, capability metadata,
 // active selection persistence, and live health probing endpoints.
 type ModelsHandler struct {
-	orClient     *openrouter.Client
-	settingsRepo *postgres.AdminSettingsRepo
-	auditRepo    domain.AuditRepo
+	orClient          *openrouter.Client
+	settingsRepo      *postgres.AdminSettingsRepo
+	auditRepo         domain.AuditRepo
+	onCacheInvalidate func()
+}
+
+// SetOnCacheInvalidate registers a callback invoked when active model settings change.
+func (h *ModelsHandler) SetOnCacheInvalidate(fn func()) {
+	h.onCacheInvalidate = fn
 }
 
 // NewModelsHandler constructs a ModelsHandler.
@@ -203,6 +209,9 @@ func (h *ModelsHandler) HandleAdminSetSelection(w http.ResponseWriter, r *http.R
 	}
 
 	h.orClient.SetSelectionConfig(nextMode, nextActive, nextVision)
+	if h.onCacheInvalidate != nil {
+		h.onCacheInvalidate()
+	}
 
 	if h.auditRepo != nil {
 		_ = h.auditRepo.Record(r.Context(), domain.AuditEntry{

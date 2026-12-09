@@ -102,6 +102,7 @@ func main() {
 	chunkr := chunker.NewChunker()
 	pdfExtractor := parser.NewPDFExtractor()
 	pdfExtractor.SetPDFOCR(orClient.ExtractPDFText)
+	pdfExtractor.SetPDFRangeOCR(orClient.ExtractPDFRange)
 	pdfExtractor.SetVisionOCR(func(ctx context.Context, imageDataURLs []string) (string, error) {
 		return orClient.CompleteVision(
 			ctx,
@@ -124,12 +125,18 @@ func main() {
 
 	promptSelector := queries.NewPromptSelector(promptRepo)
 	reranker := queries.NewReranker(llmClient, cfg.EnableReranking)
+	orClient.SetRoleModels(
+		os.Getenv("EXTRACTION_MODEL"),
+		os.Getenv("UTILITY_MODEL"),
+		os.Getenv("EMBEDDING_MODEL"),
+	)
 
 	askBotHandler := queries.NewAskBotHandler(vectorStore, llmClient, analyticsRepo).
 		WithCache(cacheStore).
 		WithMemory(chatMem).
 		WithPromptSelector(promptSelector).
-		WithReranker(reranker)
+		WithReranker(reranker).
+		WithBotProfile(os.Getenv("BOT_PROFILE"), os.Getenv("BOT_CONTACT_INFO"))
 	feedbackHandler := commands.NewSubmitFeedbackHandler(analyticsRepo)
 
 	chatHttp := chathttp.NewChatHandler(askBotHandler, feedbackHandler, rateLimiter.Ban, offTopicFilter, analyticsRepo)
@@ -142,6 +149,10 @@ func main() {
 		"/admin/auth/refresh",
 	)
 	modelsHandler := chathttp.NewModelsHandler(orClient, settingsRepo, auditRepo)
+	invalidateCache := func() { cacheStore.BumpEpoch() }
+	adminHandler.SetOnCacheInvalidate(invalidateCache)
+	modelsHandler.SetOnCacheInvalidate(invalidateCache)
+	indexHandler.SetOnCacheInvalidate(invalidateCache)
 
 	router := chathttp.NewRouter(chathttp.RouterDeps{
 		ChatHandler:      chatHttp,
@@ -180,11 +191,12 @@ func main() {
 
 	addr := fmt.Sprintf(":%d", cfg.Port)
 	srv := &http.Server{
-		Addr:         addr,
-		Handler:      router,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 60 * time.Second,
-		IdleTimeout:  120 * time.Second,
+		Addr:              addr,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      0, // Managed per-handler via http.ResponseController so long SSE streams never abort at 60s.
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {

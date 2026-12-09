@@ -1,0 +1,92 @@
+{
+  "generated_at": "2026-12-09T10:53:38Z",
+  "total_cases": 7,
+  "legacy_avg_doc_recall": 1,
+  "fixed_avg_doc_recall": 1,
+  "legacy_avg_fact_recall": 0.047619047619047616,
+  "fixed_avg_fact_recall": 1,
+  "holdout_avg_fact_recall": 1,
+  "latency_p50_ms": 8.832,
+  "latency_p95_ms": 14.524,
+  "local_pdf_digital_metrics": [
+    {
+      "filename": "6096e610cd2985c7.pdf",
+      "pages_total": 19,
+      "digital_pages": 0,
+      "need_ocr_pages": 19,
+      "digital_chars": 0
+    },
+    {
+      "filename": "ca2ed68085635033.pdf",
+      "pages_total": 18,
+      "digital_pages": 0,
+      "need_ocr_pages": 18,
+      "digital_chars": 0
+    }
+  ],
+  "cases": [
+    {
+      "name": "Regression_EK_All_39_Subjects_Table_Reconstruction",
+      "corpus_set": "regression",
+      "legacy_doc_recall": 1,
+      "fixed_doc_recall": 1,
+      "legacy_fact_recall": 0,
+      "fixed_fact_recall": 1,
+      "latency_ms": 2.037
+    },
+    {
+      "name": "Regression_MultiDoc_CS_And_EK_Combined",
+      "corpus_set": "regression",
+      "legacy_doc_recall": 1,
+      "fixed_doc_recall": 1,
+      "legacy_fact_recall": 0,
+      "fixed_fact_recall": 1,
+      "latency_ms": 11.653
+    },
+    {
+      "name": "Universal_SaaS_Contract_SLA_Credit",
+      "corpus_set": "universal",
+      "legacy_doc_recall": 1,
+      "fixed_doc_recall": 1,
+      "legacy_fact_recall": 0,
+      "fixed_fact_recall": 1,
+      "latency_ms": 8.832
+    },
+    {
+      "name": "Universal_Identical_Filename_Isolation_API_Specs",
+      "corpus_set": "universal",
+      "legacy_doc_recall": 1,
+      "fixed_doc_recall": 1,
+      "legacy_fact_recall": 0.3333333333333333,
+      "fixed_fact_recall": 1,
+      "latency_ms": 13.723
+    },
+    {
+      "name": "Universal_Finance_MultiPage_Table_UK",
+      "corpus_set": "universal",
+      "legacy_doc_recall": 1,
+      "fixed_doc_recall": 1,
+      "legacy_fact_recall": 0,
+      "fixed_fact_recall": 1,
+      "latency_ms": 4.156
+    },
+    {
+      "name": "Holdout_Security_Runbook_SEV1",
+      "corpus_set": "holdout",
+      "legacy_doc_recall": 1,
+      "fixed_doc_recall": 1,
+      "legacy_fact_recall": 0,
+      "fixed_fact_recall": 1,
+      "latency_ms": 8.015
+    },
+    {
+      "name": "Holdout_Insurance_Coverage_UK",
+      "corpus_set": "holdout",
+      "legacy_doc_recall": 1,
+      "fixed_doc_recall": 1,
+      "legacy_fact_recall": 0,
+      "fixed_fact_recall": 1,
+      "latency_ms": 14.524
+    }
+  ]
+}

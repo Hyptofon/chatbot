@@ -144,6 +144,94 @@ var migrations = []migration{
 		CREATE INDEX IF NOT EXISTS idx_document_chunks_embedding ON document_chunks USING hnsw (embedding vector_cosine_ops);
 		`,
 	},
+	{
+		Version:     2,
+		Description: "structural chunking metadata, tsvector FTS GIN index, parent blocks, and atomic document versions",
+		SQL: `
+		ALTER TABLE documents
+			ADD COLUMN IF NOT EXISTS active_version INTEGER NOT NULL DEFAULT 1;
+
+		ALTER TABLE document_chunks
+			ADD COLUMN IF NOT EXISTS document_version INTEGER NOT NULL DEFAULT 1,
+			ADD COLUMN IF NOT EXISTS chunk_index INTEGER NOT NULL DEFAULT 0,
+			ADD COLUMN IF NOT EXISTS page_start INTEGER NOT NULL DEFAULT 0,
+			ADD COLUMN IF NOT EXISTS page_end INTEGER NOT NULL DEFAULT 0,
+			ADD COLUMN IF NOT EXISTS section_id TEXT NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS parent_id TEXT NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS table_id TEXT NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS block_type TEXT NOT NULL DEFAULT 'text',
+			ADD COLUMN IF NOT EXISTS heading_path TEXT NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS content_hash TEXT NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS embedding_model TEXT NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS source_reference TEXT NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS retrieval_text TEXT NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+
+		DO $$
+		BEGIN
+			IF NOT EXISTS (
+				SELECT 1 FROM information_schema.columns
+				WHERE table_name = 'document_chunks' AND column_name = 'fts_vector'
+			) THEN
+				ALTER TABLE document_chunks
+					ADD COLUMN fts_vector tsvector GENERATED ALWAYS AS (
+						setweight(to_tsvector('simple', coalesce(document_name, '') || ' ' || coalesce(heading_path, '')), 'A') ||
+						setweight(to_tsvector('simple', coalesce(nullif(retrieval_text, ''), text)), 'B')
+					) STORED;
+			END IF;
+		END $$;
+
+		CREATE INDEX IF NOT EXISTS idx_chunks_active_doc_ver
+			ON document_chunks(document_id, document_version, is_active);
+		CREATE INDEX IF NOT EXISTS idx_chunks_parent_id
+			ON document_chunks(parent_id) WHERE is_active = TRUE;
+		CREATE INDEX IF NOT EXISTS idx_chunks_table_order
+			ON document_chunks(document_id, document_version, table_id, chunk_index) WHERE is_active = TRUE;
+		CREATE INDEX IF NOT EXISTS idx_chunks_fts
+			ON document_chunks USING GIN(fts_vector);
+
+		CREATE TABLE IF NOT EXISTS document_parent_blocks (
+			id               TEXT PRIMARY KEY,
+			document_id      TEXT NOT NULL,
+			document_version INTEGER NOT NULL DEFAULT 1,
+			document_name    TEXT NOT NULL,
+			section_id       TEXT NOT NULL DEFAULT '',
+			table_id         TEXT NOT NULL DEFAULT '',
+			block_type       TEXT NOT NULL DEFAULT 'text',
+			heading_path     TEXT NOT NULL DEFAULT '',
+			page_start       INTEGER NOT NULL DEFAULT 0,
+			page_end         INTEGER NOT NULL DEFAULT 0,
+			order_index      INTEGER NOT NULL DEFAULT 0,
+			text             TEXT NOT NULL,
+			language         TEXT NOT NULL DEFAULT '',
+			source_reference TEXT NOT NULL DEFAULT '',
+			is_active        BOOLEAN NOT NULL DEFAULT TRUE,
+			created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);
+		CREATE INDEX IF NOT EXISTS idx_parent_blocks_doc_ver
+			ON document_parent_blocks(document_id, document_version, is_active);
+		CREATE INDEX IF NOT EXISTS idx_parent_blocks_table
+			ON document_parent_blocks(document_id, document_version, table_id, order_index) WHERE is_active = TRUE;
+
+		CREATE TABLE IF NOT EXISTS document_versions (
+			document_id     TEXT NOT NULL,
+			version         INTEGER NOT NULL,
+			status          TEXT NOT NULL DEFAULT 'staging',
+			chunk_count     INTEGER NOT NULL DEFAULT 0,
+			embedding_model TEXT NOT NULL DEFAULT '',
+			error           TEXT NOT NULL DEFAULT '',
+			created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			activated_at    TIMESTAMPTZ,
+			PRIMARY KEY (document_id, version)
+		);
+
+		INSERT INTO document_versions (document_id, version, status, chunk_count, activated_at)
+		SELECT id, COALESCE(active_version, 1), 'active', chunk_count, uploaded_at
+		FROM documents
+		ON CONFLICT (document_id, version) DO NOTHING;
+		`,
+	},
 }
 
 // RunMigrations applies any unapplied PostgreSQL migrations inside transactions.

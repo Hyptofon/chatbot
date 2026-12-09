@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -32,15 +33,18 @@ import (
 //
 // Concurrent uploads are limited by workerSem (semaphore, cap=3).
 type IndexHandler struct {
-	serverCtx     context.Context               // lifecycle context for background goroutines
-	vectorStore   domain.VectorStore            // Vector store for vector embeddings
-	chunker       *chunker.Chunker              // Chunking logic for splitting documents
-	pdfExtractor  *parser.PDFExtractor          // PDF extraction with OCR
-	jobsRepo      *postgres.JobRepository       // Job repository for tracking upload progress
-	metaExtractor *openrouter.MetadataExtractor // Metadata extraction using LLM
-	documentRepo  domain.DocumentRepo           // Document repository for storing document metadata
-	auditRepo     domain.AuditRepo              // Audit repository for storing audit logs
-	workerSem     chan struct{}                 // Semaphore for limiting concurrent uploads
+	serverCtx         context.Context               // lifecycle context for background goroutines
+	vectorStore       domain.VectorStore            // Vector store for vector embeddings
+	chunker           *chunker.Chunker              // Chunking logic for splitting documents
+	pdfExtractor      *parser.PDFExtractor          // PDF extraction with OCR
+	jobsRepo          *postgres.JobRepository       // Job repository for tracking upload progress
+	metaExtractor     *openrouter.MetadataExtractor // Metadata extraction using LLM
+	documentRepo      domain.DocumentRepo           // Document repository for storing document metadata
+	auditRepo         domain.AuditRepo              // Audit repository for storing audit logs
+	workerSem         chan struct{}                 // Semaphore for limiting concurrent uploads
+	docMu             sync.Mutex                    // Guards activeDocs per-document lock map
+	activeDocs        map[string]bool               // Active reindex/upload document IDs
+	onCacheInvalidate func()                        // Optional cache epoch bump callback
 }
 
 // NewIndexHandlerFull constructs the handler with DB dependencies for the web UI.
@@ -55,7 +59,38 @@ func NewIndexHandlerFull(ctx context.Context, vs domain.VectorStore, c *chunker.
 		documentRepo:  docs,
 		auditRepo:     audit,
 		workerSem:     make(chan struct{}, 3), // Max 3 concurrent background extraction jobs
+		activeDocs:    make(map[string]bool),
 	}
+}
+
+// SetOnCacheInvalidate registers a callback invoked after document index mutations.
+func (h *IndexHandler) SetOnCacheInvalidate(fn func()) {
+	h.onCacheInvalidate = fn
+}
+
+func (h *IndexHandler) invalidateCache() {
+	if h.onCacheInvalidate != nil {
+		h.onCacheInvalidate()
+	}
+}
+
+func (h *IndexHandler) tryAcquireDocLock(docID string) bool {
+	h.docMu.Lock()
+	defer h.docMu.Unlock()
+	if h.activeDocs == nil {
+		h.activeDocs = make(map[string]bool)
+	}
+	if h.activeDocs[docID] {
+		return false
+	}
+	h.activeDocs[docID] = true
+	return true
+}
+
+func (h *IndexHandler) releaseDocLock(docID string) {
+	h.docMu.Lock()
+	defer h.docMu.Unlock()
+	delete(h.activeDocs, docID)
 }
 
 // NewIndexHandler constructs the handler.
@@ -126,20 +161,19 @@ func (h *IndexHandler) IndexDocumentsFromDir(ctx context.Context, dir string) er
 			lang = "en"
 		}
 
-		chunks := h.chunker.Chunk(docID, entry.Name(), "document", lang, text)
-		if len(chunks) == 0 {
+		chunkCount, idxErr := h.indexDocumentAtomic(ctx, docID, entry.Name(), "document", lang, text)
+		if idxErr != nil {
+			slog.Error("Indexing: failed", "file", entry.Name(), "error", idxErr)
+			failed++
+			continue
+		}
+		if chunkCount == 0 {
 			slog.Warn("Indexing: no chunks extracted", "file", entry.Name())
 			skipped++
 			continue
 		}
 
-		if err := h.vectorStore.UpsertChunks(ctx, chunks); err != nil {
-			slog.Error("Indexing: upsert failed", "file", entry.Name(), "error", err)
-			failed++
-			continue
-		}
-
-		slog.Info("Indexing: file indexed", "file", entry.Name(), "chunks", len(chunks), "chars", len(text))
+		slog.Info("Indexing: file indexed", "file", entry.Name(), "chunks", chunkCount, "chars", len(text))
 		indexed++
 	}
 
@@ -252,6 +286,12 @@ func (h *IndexHandler) processBackgroundUpload(jobID, originalFilename, filePath
 	defer func() { <-h.workerSem }()
 
 	const uploadTimeout = 10 * time.Minute
+	if !h.tryAcquireDocLock(jobID) {
+		slog.Warn("Concurrent indexing skipped: document lock active", "doc_id", jobID)
+		return
+	}
+	defer h.releaseDocLock(jobID)
+
 	ctx, cancel := context.WithTimeout(h.serverCtx, uploadTimeout)
 	defer cancel()
 
@@ -262,6 +302,7 @@ func (h *IndexHandler) processBackgroundUpload(jobID, originalFilename, filePath
 	var err error
 
 	ext := strings.ToLower(filepath.Ext(filePath))
+	extractCtx := domain.WithModelRole(ctx, domain.ModelRoleExtraction)
 	if ext == ".txt" {
 		data, readErr := os.ReadFile(filePath)
 		if readErr != nil {
@@ -271,7 +312,7 @@ func (h *IndexHandler) processBackgroundUpload(jobID, originalFilename, filePath
 		}
 	} else if ext == ".pdf" {
 		_ = h.jobsRepo.UpdateProgress(context.Background(), jobID, 15, "Extracting text from PDF...")
-		text, err = h.pdfExtractor.ExtractText(ctx, filePath)
+		text, err = h.pdfExtractor.ExtractText(extractCtx, filePath)
 	} else {
 		text, err = parser.ExtractText(filePath)
 	}
@@ -286,7 +327,8 @@ func (h *IndexHandler) processBackgroundUpload(jobID, originalFilename, filePath
 	lang := "uk"
 	docType := "general"
 	if h.metaExtractor != nil {
-		meta, metaErr := h.metaExtractor.ExtractMetadata(ctx, text)
+		utilCtx := domain.WithModelRole(ctx, domain.ModelRoleUtility)
+		meta, metaErr := h.metaExtractor.ExtractMetadata(utilCtx, text)
 		if metaErr != nil {
 			slog.Warn("Metadata extraction failed, using defaults",
 				"filename", originalFilename, "error", metaErr)
@@ -297,24 +339,19 @@ func (h *IndexHandler) processBackgroundUpload(jobID, originalFilename, filePath
 		}
 	}
 
-	_ = h.jobsRepo.UpdateProgress(context.Background(), jobID, 50, "Splitting document into chunks...")
+	_ = h.jobsRepo.UpdateProgress(context.Background(), jobID, 50, "Staging structural document version...")
 
-	chunks := h.chunker.Chunk(jobID, originalFilename, docType, lang, text)
-	if len(chunks) == 0 {
+	chunkCount, err := h.indexDocumentAtomic(ctx, jobID, originalFilename, docType, lang, text)
+	if err != nil {
+		_ = h.jobsRepo.UpdateJobStatus(context.Background(), jobID, domain.JobStatusFailed, fmt.Errorf("vector store error: %w", err))
+		return
+	}
+	if chunkCount == 0 {
 		_ = h.jobsRepo.UpdateJobStatus(context.Background(), jobID, domain.JobStatusFailed, fmt.Errorf("no chunks extracted, file might be empty"))
 		return
 	}
 
-	_ = h.jobsRepo.UpdateProgress(context.Background(), jobID, 60, fmt.Sprintf("Generating embeddings for %d chunks...", len(chunks)))
-
-	if err := h.vectorStore.UpsertChunks(ctx, chunks); err != nil {
-		_ = h.jobsRepo.UpdateJobStatus(context.Background(), jobID, domain.JobStatusFailed, fmt.Errorf("vector store error: %w", err))
-		return
-	}
-
-	_ = h.jobsRepo.UpdateChunksCount(context.Background(), jobID, len(chunks))
-	_ = h.jobsRepo.UpdateProgress(context.Background(), jobID, 100, "Indexing completed")
-	_ = h.jobsRepo.UpdateJobStatus(context.Background(), jobID, domain.JobStatusCompleted, nil)
+	_ = h.jobsRepo.UpdateProgress(context.Background(), jobID, 90, fmt.Sprintf("Finalizing %d chunks...", chunkCount))
 
 	if h.documentRepo != nil {
 		if err := h.documentRepo.Create(context.Background(), &domain.DocumentRecord{
@@ -322,20 +359,66 @@ func (h *IndexHandler) processBackgroundUpload(jobID, originalFilename, filePath
 			Filename:   originalFilename,
 			DocType:    docType,
 			Language:   domain.Language(lang),
-			ChunkCount: len(chunks),
+			ChunkCount: chunkCount,
 			UploadedBy: adminEmail,
 		}); err != nil {
-			slog.Error("Failed to create document record — rolling back vector chunks",
-				"job_id", jobID, "filename", originalFilename, "error", err)
-			if rollbackErr := h.vectorStore.DeleteByDocumentID(context.Background(), jobID); rollbackErr != nil {
-				slog.Error("Vector store rollback failed — orphaned chunks remain",
-					"job_id", jobID, "rollback_error", rollbackErr)
-			}
+			slog.Error("Failed to save document registry record", "job_id", jobID, "filename", originalFilename, "error", err)
 			_ = h.jobsRepo.UpdateJobStatus(context.Background(), jobID, domain.JobStatusFailed,
 				fmt.Errorf("failed to save document record: %w", err))
 			return
 		}
 	}
+
+	h.invalidateCache()
+	_ = h.jobsRepo.UpdateChunksCount(context.Background(), jobID, chunkCount)
+	_ = h.jobsRepo.UpdateProgress(context.Background(), jobID, 100, "Indexing completed")
+	_ = h.jobsRepo.UpdateJobStatus(context.Background(), jobID, domain.JobStatusCompleted, nil)
+}
+
+func (h *IndexHandler) reportProgress(jobID string, pct int, step string) {
+	if h.jobsRepo != nil {
+		_ = h.jobsRepo.UpdateProgress(context.Background(), jobID, pct, step)
+	}
+}
+
+func (h *IndexHandler) reportJobStatus(jobID string, status domain.JobStatus, err error) {
+	if h.jobsRepo != nil {
+		_ = h.jobsRepo.UpdateJobStatus(context.Background(), jobID, status, err)
+	}
+}
+
+// indexDocumentAtomic stages candidate version v+1 and activates it inside a DB transaction
+// so existing active chunks stay searchable until the replacement version passes validation.
+func (h *IndexHandler) indexDocumentAtomic(ctx context.Context, docID, filename, docType, lang, text string) (int, error) {
+	if ss, ok := h.vectorStore.(domain.StructuralVectorStore); ok {
+		nextVer, err := ss.NextDocumentVersion(ctx, docID)
+		if err != nil {
+			return 0, err
+		}
+		chunks, parents := h.chunker.ChunkStructured(docID, filename, nextVer, docType, lang, text)
+		if len(chunks) == 0 {
+			return 0, nil
+		}
+		h.reportProgress(docID, 60, fmt.Sprintf("Generating embeddings for %d chunks (v%d)...", len(chunks), nextVer))
+		if err := ss.StageDocumentVersion(ctx, docID, filename, nextVer, chunks, parents, ""); err != nil {
+			return 0, err
+		}
+		h.reportProgress(docID, 85, fmt.Sprintf("Activating index version v%d...", nextVer))
+		if err := ss.ActivateDocumentVersion(ctx, docID, nextVer, true); err != nil {
+			_ = ss.RollbackDocumentVersion(context.Background(), docID, nextVer, err.Error())
+			return 0, err
+		}
+		return len(chunks), nil
+	}
+
+	chunks := h.chunker.Chunk(docID, filename, docType, lang, text)
+	if len(chunks) == 0 {
+		return 0, nil
+	}
+	if err := h.vectorStore.UpsertChunks(ctx, chunks); err != nil {
+		return 0, err
+	}
+	return len(chunks), nil
 }
 
 // GetJobStatus retrieves the status of a specific job by ID.
@@ -392,6 +475,7 @@ func (h *IndexHandler) HandleDeleteDocument(w http.ResponseWriter, r *http.Reque
 			slog.Warn("Document not in database registry (CLI-indexed?)", "document_id", documentID)
 		}
 	}
+	h.invalidateCache()
 
 	slog.Info("Document deleted successfully", "document_id", documentID)
 
@@ -445,10 +529,23 @@ func (h *IndexHandler) HandleReindexDocument(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if err := h.vectorStore.DeleteByDocumentID(r.Context(), documentID); err != nil {
-		slog.Error("Reindex: failed to delete old chunks", "document_id", documentID, "error", err)
-		jsonError(w, "delete_error", "Failed to delete old chunks", http.StatusInternalServerError)
+	// Never delete existing active chunks prior to replacement staging!
+	// If another reindex is already active for this document, reject safely with 409 Conflict.
+	h.docMu.Lock()
+	alreadyActive := h.activeDocs[documentID]
+	h.docMu.Unlock()
+	if alreadyActive {
+		jsonError(w, "reindex_in_progress", "Reindex is already in progress for this document", http.StatusConflict)
 		return
+	}
+
+	if h.jobsRepo != nil {
+		_ = h.jobsRepo.UpsertJob(r.Context(), &domain.UploadJob{
+			ID:          documentID,
+			Filename:    doc.Filename,
+			Status:      domain.JobStatusPending,
+			CurrentStep: "Queued for atomic reindex",
+		})
 	}
 
 	adminEmail := AdminEmailFromCtx(r.Context())
@@ -526,12 +623,7 @@ func (h *IndexHandler) HandleReindexAll(w http.ResponseWriter, r *http.Request) 
 				slog.Warn("ReindexAll: could not upsert job record, continuing",
 					"doc_id", entry.id, "error", createErr)
 			}
-			if err := h.vectorStore.DeleteByDocumentID(context.Background(), entry.id); err != nil {
-				slog.Error("ReindexAll: failed to delete old chunks", "doc_id", entry.id, "error", err)
-				_ = h.jobsRepo.UpdateJobStatus(context.Background(), entry.id, domain.JobStatusFailed,
-					fmt.Errorf("failed to delete old chunks: %w", err))
-				continue
-			}
+			// Atomic versioned staging keeps old active chunks live until v+1 activates.
 			h.processBackgroundUpload(entry.id, entry.filename, entry.filePath, adminEmail)
 		}
 		slog.Info("ReindexAll: completed", "total_docs", len(queue))

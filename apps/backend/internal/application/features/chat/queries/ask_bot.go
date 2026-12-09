@@ -1,13 +1,16 @@
 // Package queries implements the read-side use cases (CQRS queries) for the chat feature.
-// The primary use case is AskBotHandler which orchestrates the full RAG pipeline:
-// translate → vector search → rerank → filter → cache check → LLM stream → persist.
+// AskBotHandler orchestrates the full RAG pipeline:
+// history lookup & follow-up rewrite -> cross-lingual hybrid RRF retrieval ->
+// structural expansion & table reconstruction -> token-aware context assembly ->
+// clean structured cache check -> clean LLM streaming -> clean memory persistence.
 package queries
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -24,25 +27,42 @@ type AskBotQuery struct {
 }
 
 // AskBotResult is returned after a successful chat interaction, carrying
-// metadata needed by the presentation layer (sources for SSE, query hash for feedback).
+// metadata needed by the presentation layer (sources for SSE, query hash, diagnostics).
 type AskBotResult struct {
-	Sources   []domain.Source // Documents that contributed to the answer.
-	QueryHash string          // SHA-256 prefix used to link feedback to this query.
-	StartedAt time.Time       // Timestamp when processing began (for latency tracking).
-	VariantID int64           // ID of the prompt variant used (0 = default).
+	Sources        []domain.Source      // Documents that contributed to the answer.
+	QueryHash      string               // SHA-256 prefix used to link feedback to this query.
+	StartedAt      time.Time            // Timestamp when processing began (for latency tracking).
+	VariantID      int64                // ID of the prompt variant used (0 = default).
+	EffectiveModel string               // Actual model identifier used to generate the answer.
+	FinishReason   string               // Upstream completion reason ("stop", "length", "cache_hit").
+	Diagnostics    RetrievalDiagnostics // Retrieval pipeline telemetry.
 }
 
-// AskBotHandler is the core RAG pipeline orchestrator. It performs:
-//  1. Query translation (EN→UK) for Ukrainian-language vector corpus
-//  2. Dense vector search via VectorStore
-//  3. Optional LLM-based reranking
-//  4. Relevance filtering (score ≥ 0.55, keyword boost ≥ 0.4)
-//  5. Conversation history injection from ConversationMemory
-//  6. Response cache check via CacheStore
-//  7. Streaming LLM answer generation
-//  8. Asynchronous analytics recording
-//
-// Dependencies are injected via constructor + fluent With* methods.
+type cleanStreamingLLM interface {
+	StreamCleanAnswer(
+		ctx context.Context,
+		systemPrompt, userQuery, docContext string,
+		lang domain.Language,
+		onDelta func(delta string) error,
+	) (domain.StreamResult, error)
+}
+
+type contextLengthProvider interface {
+	GetModelContextLength(ctx context.Context, modelID string) int
+}
+
+type epochCacheProvider interface {
+	Epoch() int64
+}
+
+type cachedChatPayload struct {
+	Text         string          `json:"text"`
+	Sources      []domain.Source `json:"sources"`
+	Model        string          `json:"model,omitempty"`
+	FinishReason string          `json:"finish_reason,omitempty"`
+}
+
+// AskBotHandler is the core RAG pipeline orchestrator.
 type AskBotHandler struct {
 	vectorStore    domain.VectorStore
 	llm            domain.LLMClient
@@ -51,51 +71,47 @@ type AskBotHandler struct {
 	memory         domain.ConversationMemory
 	promptSelector *PromptSelector
 	reranker       *Reranker
+	botProfile     string
+	botContact     string
 }
 
 // NewAskBotHandler creates a new handler with the minimum required dependencies.
-// Optional features (cache, memory, prompt A/B, reranking) are attached via With* methods.
 func NewAskBotHandler(vs domain.VectorStore, llm domain.LLMClient, ar domain.AnalyticsRepo) *AskBotHandler {
 	return &AskBotHandler{vectorStore: vs, llm: llm, analytics: ar}
 }
 
 // WithCache attaches an optional response cache to the handler.
-// When set, identical query+context combinations are served from cache (1h TTL).
 func (h *AskBotHandler) WithCache(cache domain.CacheStore) *AskBotHandler {
 	h.cache = cache
 	return h
 }
 
-
 // WithMemory attaches conversation history storage.
-// When set, the last 5 messages of the session are injected into the LLM context.
 func (h *AskBotHandler) WithMemory(memory domain.ConversationMemory) *AskBotHandler {
 	h.memory = memory
 	return h
 }
 
 // WithPromptSelector attaches the A/B prompt selector.
-// When nil, the default static system prompt for the request language is used.
 func (h *AskBotHandler) WithPromptSelector(ps *PromptSelector) *AskBotHandler {
 	h.promptSelector = ps
 	return h
 }
 
 // WithReranker attaches the LLM-based reranker.
-// When nil or disabled, vector search results are used in original score order.
 func (h *AskBotHandler) WithReranker(rr *Reranker) *AskBotHandler {
 	h.reranker = rr
 	return h
 }
 
-// Handle executes the full RAG pipeline for a single chat request.
-//
-// It writes SSE-formatted tokens directly to w. The caller is responsible
-// for setting the correct Content-Type and flushing headers before calling this.
-//
-// Returns:
-//   - *AskBotResult: metadata about the interaction (sources, hash, timing)
-//   - error: non-nil if vector search or LLM streaming fails
+// WithBotProfile configures an optional persona/domain policy and official contact string.
+func (h *AskBotHandler) WithBotProfile(profile, contact string) *AskBotHandler {
+	h.botProfile = strings.TrimSpace(profile)
+	h.botContact = strings.TrimSpace(contact)
+	return h
+}
+
+// Handle executes the full RAG pipeline for a single chat request and emits SSE events to w.
 func (h *AskBotHandler) Handle(ctx context.Context, q AskBotQuery, w io.Writer) (*AskBotResult, error) {
 	start := time.Now()
 	req := q.Request
@@ -107,239 +123,424 @@ func (h *AskBotHandler) Handle(ctx context.Context, q AskBotQuery, w io.Writer) 
 	hash := sha256.Sum256([]byte(strings.TrimSpace(req.Message)))
 	queryHash := fmt.Sprintf("%x", hash[:8])
 
-	searchQuery := req.Message
-	translatedQuery := ""
-	if req.Language == domain.LangEn {
-		var tr struct {
-			Translated string `json:"translated"`
+	// 1. Fetch conversation history BEFORE retrieval so elliptical follow-ups rewrite cleanly (FIX-05).
+	var history []domain.Message
+	if h.memory != nil && strings.TrimSpace(req.SessionID) != "" {
+		if hist, err := h.memory.GetHistory(ctx, req.SessionID, 6); err == nil && len(hist) > 0 {
+			history = hist
 		}
-		prompt := "You are a professional translator. Translate the following user query to Ukrainian. " +
-			"Return ONLY a JSON object with a single key 'translated' containing the translation. " +
-			"Do not add any explanations or markdown. Query: " + req.Message
+	}
+	historyText := formatHistoryForPrompt(history)
+	historyHash := sha12Hex(historyText)
 
-		if err := h.llm.GenerateJSON(ctx, prompt, &tr); err == nil && tr.Translated != "" {
-			translatedQuery = tr.Translated
-			searchQuery = translatedQuery
-			slog.Info("Query translated for vector search", "original", req.Message, "translated", searchQuery)
-		} else {
-			slog.Warn("Failed to translate query, using original", "error", err)
+	// 2. Rewrite context-dependent follow-up queries into standalone retrieval queries when history exists.
+	retrievalBaseQuery := strings.TrimSpace(req.Message)
+	if len(history) > 0 && IsContextDependentQuery(retrievalBaseQuery) {
+		if rewritten := h.rewriteFollowUpQuery(ctx, retrievalBaseQuery, historyText); rewritten != "" {
+			slog.Info("Rewrote follow-up query for retrieval", "original", retrievalBaseQuery, "rewritten", rewritten)
+			retrievalBaseQuery = rewritten
 		}
 	}
 
-	results, err := h.vectorStore.HybridSearch(ctx, searchQuery, 30)
+	// 3. Cross-lingual query translation (EN -> UK) merged symmetrically via RRF alongside original query.
+	searchQuery := retrievalBaseQuery
+	translatedQuery := ""
+	if req.Language == domain.LangEn && h.llm != nil {
+		if tr := h.translateQueryToUkrainian(ctx, retrievalBaseQuery); tr != "" {
+			translatedQuery = tr
+			searchQuery = tr
+			slog.Info("Query translated for cross-lingual retrieval", "original", retrievalBaseQuery, "translated", searchQuery)
+		}
+	}
+
+	// 4. Adaptive structural retrieval (Hybrid RRF + Table Reconstruction + Parent-Child + Neighbors + Rerank).
+	results, diag, err := RetrieveStructuralCandidates(ctx, h.vectorStore, h.reranker, searchQuery)
 	if err != nil {
 		return nil, fmt.Errorf("vector search: %w", err)
 	}
 
-	// Cross-lingual merge: when the user queried in English, also search using
-	// the original English query so English or bilingual test documents match equally well.
-	if translatedQuery != "" && strings.TrimSpace(req.Message) != "" && translatedQuery != req.Message {
-		if origResults, origErr := h.vectorStore.HybridSearch(ctx, req.Message, 20); origErr == nil {
-			results = mergeSearchResults(results, origResults)
+	if translatedQuery != "" && retrievalBaseQuery != "" && translatedQuery != retrievalBaseQuery {
+		if origResults, origDiag, origErr := RetrieveStructuralCandidates(ctx, h.vectorStore, h.reranker, retrievalBaseQuery); origErr == nil {
+			results = mergeCrossLingualRRF(results, origResults)
+			diag.InitialCandidates += origDiag.InitialCandidates
+			diag.TablesReconstructed += origDiag.TablesReconstructed
+			diag.NeighborsExpanded += origDiag.NeighborsExpanded
 		}
 	}
 
-	if h.reranker != nil {
-		results = h.reranker.Rerank(ctx, searchQuery, results)
-	}
+	// 5. Filter low-signal hits while respecting RRF consensus & structural provenance.
+	queryWords := tokenizeQuery(req.Message + " " + retrievalBaseQuery + " " + searchQuery)
+	qualifying := filterQualifyingResults(results, queryWords)
 
-	var contextBuf bytes.Buffer
-	sources := make([]domain.Source, 0, len(results))
-	seenDocs := make(map[string]bool)
-	seenTexts := make(map[string]bool)
-
-	queryWords := tokenizeQuery(req.Message + " " + searchQuery)
-
-	var qualifying []domain.SearchResult
-	for _, r := range results {
-		hasKeyword := chunkContainsKeyword(r.Chunk.Text, queryWords)
-		if r.Score < 0.42 && !(r.Score >= 0.34 && hasKeyword) {
-			continue
-		}
-		trimmedText := strings.TrimSpace(r.Chunk.Text)
-		if trimmedText == "" || seenTexts[trimmedText] {
-			continue
-		}
-		seenTexts[trimmedText] = true
-		qualifying = append(qualifying, r)
-	}
-
-	// Balance context fairly across distinct matching documents so multi-document queries
-	// receive chunks from every relevant document instead of one file dominating all slots.
-	balanced := interleaveByDocument(qualifying)
-	const maxContextChars = 24000
-	for _, r := range balanced {
-		if contextBuf.Len()+len(r.Chunk.Text) > maxContextChars && contextBuf.Len() > 0 {
-			break
-		}
-
-		fmt.Fprintf(&contextBuf, "--- %s ---\n%s\n\n",
-			r.Chunk.DocumentName, r.Chunk.Text)
-
-		if !seenDocs[r.Chunk.DocumentName] && len(sources) < 15 {
-			seenDocs[r.Chunk.DocumentName] = true
-			sources = append(sources, domain.Source{
-				DocumentName: r.Chunk.DocumentName,
-				Score:        r.Score,
-				PageNumber:   r.Chunk.PageNumber,
-			})
+	// Bounded second-pass retrieval retry with relaxed original query if initial rewrite missed qualifying chunks.
+	if len(qualifying) == 0 && retrievalBaseQuery != strings.TrimSpace(req.Message) {
+		if broader, bDiag, bErr := RetrieveStructuralCandidates(ctx, h.vectorStore, h.reranker, req.Message); bErr == nil {
+			qualifying = filterQualifyingResults(broader, queryWords)
+			diag.InitialCandidates += bDiag.InitialCandidates
 		}
 	}
 
-	hasHistory := false
-	if h.memory != nil {
-		hist, err := h.memory.GetHistory(ctx, req.SessionID, 5)
-		if err == nil && len(hist) > 0 {
-			hasHistory = true
-			histJSON, _ := json.Marshal(hist)
-			contextBuf.WriteString("\n\n--- Історія розмови ---\n")
-			contextBuf.Write(histJSON)
-			contextBuf.WriteString("\n-----------------------\n")
+	// 6. Select runtime prompt and enforce universal core RAG grounding rules (FIX-16).
+	var basePrompt string
+	var variantID int64
+	if h.promptSelector != nil {
+		sel := h.promptSelector.Select(ctx, req.Language)
+		basePrompt = sel.PromptText
+		variantID = sel.VariantID
+	} else if req.Language == domain.LangEn {
+		basePrompt = domain.SystemPromptEN
+	} else {
+		basePrompt = domain.SystemPromptUA
+	}
+	sysPrompt := domain.GroundSystemPrompt(basePrompt, req.Language, h.botProfile, h.botContact)
+
+	effectiveModel := h.resolveAnswerModel(ctx, req.Model)
+	modelContextTokens := defaultModelContextTokens
+	if clp, ok := h.llm.(contextLengthProvider); ok {
+		if cl := clp.GetModelContextLength(ctx, effectiveModel); cl > 0 {
+			modelContextTokens = cl
 		}
 	}
 
-	if contextBuf.Len() == 0 && !hasHistory {
+	// 7. Token-aware context assembly (FIX-04, FIX-14).
+	plan := ClassifyQueryIntent(searchQuery)
+	assembled := AssembleContext(qualifying, history, modelContextTokens, sysPrompt, req.Message, plan)
+
+	if assembled.IncludedChunks == 0 && len(history) == 0 {
 		fallback := domain.FallbackResponseUA
 		if req.Language == domain.LangEn {
 			fallback = domain.FallbackResponseEN
 		}
-		fallbackEscaped := strings.ReplaceAll(fallback, "\n", "\\n")
-		fmt.Fprintf(w, "data: %s\n\n", fallbackEscaped)
-		if f, ok := w.(interface{ Flush() }); ok {
-			f.Flush()
+		if writeErr := writeCleanSSEText(w, fallback); writeErr != nil {
+			return nil, writeErr
 		}
-
-		elapsed := time.Since(start).Milliseconds()
-		go func() {
-			if err := h.analytics.Record(context.Background(), domain.QueryRecord{
-				QueryHash:  queryHash,
-				QueryText:  req.Message,
-				Language:   req.Language,
-				ResponseMs: elapsed,
-				SourcesCnt: 0,
-				IsBlocked:  false,
-			}); err != nil {
-				slog.Error("Failed to record analytics", "error", err)
-			}
-		}()
-
+		h.recordAnalyticsAsync(queryHash, req.Message, req.Language, time.Since(start).Milliseconds(), 0, false)
 		return &AskBotResult{
-			Sources:   []domain.Source{},
-			QueryHash: queryHash,
-			StartedAt: start,
+			Sources:        []domain.Source{},
+			QueryHash:      queryHash,
+			StartedAt:      start,
+			VariantID:      variantID,
+			EffectiveModel: effectiveModel,
+			FinishReason:   "no_context",
+			Diagnostics:    diag,
 		}, nil
 	}
 
-	var sysPrompt string
-	var variantID int64
-
-	if h.promptSelector != nil {
-		selection := h.promptSelector.Select(ctx, req.Language)
-		sysPrompt = selection.PromptText
-		variantID = selection.VariantID
-	} else {
-		sysPrompt = domain.SystemPromptUA
-		if req.Language == domain.LangEn {
-			sysPrompt = domain.SystemPromptEN
-		}
+	var promptContext strings.Builder
+	promptContext.WriteString(assembled.ContextText)
+	if historyText != "" {
+		promptContext.WriteString("--- Conversation History (context only, verify all facts against documents above) ---\n")
+		promptContext.WriteString(historyText)
+		promptContext.WriteString("--- End Conversation History ---\n")
 	}
 
-	effectiveModel := strings.TrimSpace(req.Model)
-	if effectiveModel == "" {
-		if resolver, ok := h.llm.(interface {
-			ResolveEffectiveModel(context.Context, bool) (string, error)
-		}); ok {
-			if m, err := resolver.ResolveEffectiveModel(ctx, false); err == nil {
-				effectiveModel = m
-			}
-		}
+	// 8. Comprehensive versioned Cache lookup (FIX-08, FIX-10).
+	corpusEpoch := int64(1)
+	if ep, ok := h.cache.(epochCacheProvider); ok {
+		corpusEpoch = ep.Epoch()
 	}
-
-	ctxHash := sha256.Sum256([]byte(effectiveModel + "|" + string(req.Language) + req.Message + contextBuf.String()))
-	cacheKey := fmt.Sprintf("resp:%x", ctxHash[:12])
+	promptHash := sha12Hex(sysPrompt)
+	normQuery := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(req.Message))), " ")
+	cacheKey := fmt.Sprintf("resp:v2:%s:%d:%s:%d:%s:%s:%s:%s:%s",
+		effectiveModel, variantID, promptHash, corpusEpoch,
+		req.Language, sha12Hex(normQuery), historyHash, diag.Strategy, assembled.ContextDigest,
+	)
 
 	if h.cache != nil {
-		cached, cacheErr := h.cache.Get(ctx, cacheKey)
-		if cacheErr == nil && cached != "" {
-			metrics.CacheHitsTotal.WithLabelValues("hit").Inc()
-			cachedEscaped := strings.ReplaceAll(cached, "\n", "\\n")
-			fmt.Fprintf(w, "data: %s\n\n", cachedEscaped)
-			if f, ok := w.(interface{ Flush() }); ok {
-				f.Flush()
-			}
-
-			elapsed := time.Since(start).Milliseconds()
-			go func() {
-				if err := h.analytics.Record(context.Background(), domain.QueryRecord{
-					QueryHash:  queryHash,
-					QueryText:  req.Message,
-					Language:   req.Language,
-					ResponseMs: elapsed,
-					SourcesCnt: len(sources),
-					IsBlocked:  false,
-				}); err != nil {
-					slog.Error("Failed to record analytics", "error", err)
+		if rawCached, cacheErr := h.cache.Get(ctx, cacheKey); cacheErr == nil && rawCached != "" {
+			payload := decodeCachedPayload(rawCached, assembled.Sources)
+			if payload.Text != "" {
+				metrics.CacheHitsTotal.WithLabelValues("hit").Inc()
+				if err := writeCleanSSEText(w, payload.Text); err != nil {
+					return nil, err
 				}
-			}()
-
-			return &AskBotResult{
-				Sources:   sources,
-				QueryHash: queryHash,
-				StartedAt: start,
-				VariantID: variantID,
-			}, nil
+				// Ensure identical memory semantics on cache hit and miss.
+				h.persistConversationTurn(req.SessionID, req.Message, payload.Text)
+				h.recordAnalyticsAsync(queryHash, req.Message, req.Language, time.Since(start).Milliseconds(), len(payload.Sources), false)
+				return &AskBotResult{
+					Sources:        payload.Sources,
+					QueryHash:      queryHash,
+					StartedAt:      start,
+					VariantID:      variantID,
+					EffectiveModel: effectiveModel,
+					FinishReason:   "cache_hit",
+					Diagnostics:    diag,
+				}, nil
+			}
 		}
 	}
 
 	metrics.CacheHitsTotal.WithLabelValues("miss").Inc()
-	var capturedResponse strings.Builder
-	teeWriter := io.MultiWriter(w, &capturedResponse)
 
-	if err := h.llm.StreamAnswer(ctx, sysPrompt, req.Message, contextBuf.String(), req.Language, teeWriter); err != nil {
-		return nil, fmt.Errorf("llm stream: %w", err)
+	// 9. Clean token streaming: capture raw clean text separately from SSE transport framing (FIX-08, FIX-11).
+	answerCtx := domain.WithModelRole(ctx, domain.ModelRoleAnswer)
+	cleanText, usedModel, finishReason, streamErr := h.streamAndCaptureClean(
+		answerCtx, sysPrompt, req.Message, promptContext.String(), req.Language, w,
+	)
+
+	truncated := errors.Is(streamErr, domain.ErrResponseTruncated)
+	if streamErr != nil && !truncated {
+		return nil, fmt.Errorf("llm stream: %w", streamErr)
+	}
+	if usedModel != "" {
+		effectiveModel = usedModel
 	}
 
-	if capturedResponse.Len() > 0 {
-		go func() {
-			bgCtx := context.Background()
-			if h.cache != nil {
-				if err := h.cache.Set(bgCtx, cacheKey, capturedResponse.String(), time.Hour); err != nil {
-					slog.Warn("Failed to cache response", "error", err)
-				}
+	if truncated {
+		notice := "\n\n[Відповідь частково обрізано через ліміт токенів моделі.]"
+		if req.Language == domain.LangEn {
+			notice = "\n\n[Response partially truncated due to model output token limit.]"
+		}
+		_ = writeCleanSSEText(w, notice)
+		cleanText += notice
+	}
+
+	// Only cache & record memory when complete and non-empty (FIX-08, FIX-09, FIX-10).
+	cleanTrimmed := strings.TrimSpace(cleanText)
+	if cleanTrimmed != "" && !truncated {
+		if h.cache != nil {
+			payloadBytes, _ := json.Marshal(cachedChatPayload{
+				Text:         cleanText,
+				Sources:      assembled.Sources,
+				Model:        effectiveModel,
+				FinishReason: finishReason,
+			})
+			if err := h.cache.Set(context.Background(), cacheKey, string(payloadBytes), time.Hour); err != nil {
+				slog.Warn("Failed to cache response", "error", err)
 			}
-			if h.memory != nil {
-				_ = h.memory.AddMessage(bgCtx, req.SessionID, domain.Message{Role: "user", Content: req.Message})
-				_ = h.memory.AddMessage(bgCtx, req.SessionID, domain.Message{Role: "assistant", Content: capturedResponse.String()})
-			}
-		}()
+		}
+		h.persistConversationTurn(req.SessionID, req.Message, cleanText)
 	}
 
 	elapsed := time.Since(start).Milliseconds()
+	h.recordAnalyticsAsync(queryHash, req.Message, req.Language, elapsed, len(assembled.Sources), false)
 
+	slog.Debug("RAG turn completed",
+		"strategy", diag.Strategy,
+		"candidates", diag.InitialCandidates,
+		"tables_reconstructed", diag.TablesReconstructed,
+		"included_chunks", assembled.IncludedChunks,
+		"est_tokens", assembled.EstimatedTokens,
+		"model", effectiveModel,
+		"finish_reason", finishReason,
+		"latency_ms", elapsed,
+	)
+
+	return &AskBotResult{
+		Sources:        assembled.Sources,
+		QueryHash:      queryHash,
+		StartedAt:      start,
+		VariantID:      variantID,
+		EffectiveModel: effectiveModel,
+		FinishReason:   finishReason,
+		Diagnostics:    diag,
+	}, nil
+}
+
+func (h *AskBotHandler) streamAndCaptureClean(
+	ctx context.Context,
+	sysPrompt, userQuery, docContext string,
+	lang domain.Language,
+	w io.Writer,
+) (cleanText, usedModel, finishReason string, err error) {
+	if cs, ok := h.llm.(cleanStreamingLLM); ok {
+		res, streamErr := cs.StreamCleanAnswer(ctx, sysPrompt, userQuery, docContext, lang, func(delta string) error {
+			return writeCleanSSEText(w, delta)
+		})
+		clean := res.Text
+		if streamErr == nil && strings.TrimSpace(clean) == "" {
+			fallback := domain.FallbackResponseUA
+			if lang == domain.LangEn {
+				fallback = domain.FallbackResponseEN
+			}
+			clean = fallback
+			_ = writeCleanSSEText(w, fallback)
+		}
+		return clean, res.Model, res.FinishReason, streamErr
+	}
+
+	// Fallback adapter for domain.LLMClient implementations (e.g. unit test mocks)
+	// that write SSE "data: <token>\n\n" lines directly to an io.Writer.
+	var rawBuf strings.Builder
+	tee := io.MultiWriter(w, &rawBuf)
+	if streamErr := h.llm.StreamAnswer(ctx, sysPrompt, userQuery, docContext, lang, tee); streamErr != nil {
+		return stripSSEFraming(rawBuf.String()), "", "", streamErr
+	}
+	return stripSSEFraming(rawBuf.String()), "", "stop", nil
+}
+
+func (h *AskBotHandler) rewriteFollowUpQuery(ctx context.Context, query, historyText string) string {
+	if h.llm == nil || strings.TrimSpace(historyText) == "" {
+		return ""
+	}
+	utilCtx := domain.WithModelRole(ctx, domain.ModelRoleUtility)
+	prompt := fmt.Sprintf(
+		`Rewrite the follow-up user question into a single clear, self-contained search query in the SAME language, resolving any pronouns, ordinals ("second one", "другій"), or implicit topics from the conversation history.
+Do not answer the question. Preserve exact codes, names, and technical terms.
+Return ONLY a JSON object with a single key "rewritten".
+
+Conversation History:
+%s
+
+Follow-up question: %s`,
+		historyText, query,
+	)
+	var out struct {
+		Rewritten string `json:"rewritten"`
+	}
+	if err := h.llm.GenerateJSON(utilCtx, prompt, &out); err != nil {
+		slog.Debug("Follow-up query rewrite skipped", "error", err)
+		return ""
+	}
+	return strings.TrimSpace(out.Rewritten)
+}
+
+func (h *AskBotHandler) translateQueryToUkrainian(ctx context.Context, query string) string {
+	if h.llm == nil {
+		return ""
+	}
+	utilCtx := domain.WithModelRole(ctx, domain.ModelRoleUtility)
+	var tr struct {
+		Translated string `json:"translated"`
+	}
+	prompt := "Translate the following user query to Ukrainian preserving exact terms, names, and codes. " +
+		"Return ONLY a JSON object with a single key 'translated'. Query: " + query
+	if err := h.llm.GenerateJSON(utilCtx, prompt, &tr); err != nil {
+		slog.Warn("Failed to translate query, using original", "error", err)
+		return ""
+	}
+	return strings.TrimSpace(tr.Translated)
+}
+
+func (h *AskBotHandler) resolveAnswerModel(ctx context.Context, reqModel string) string {
+	if m := strings.TrimSpace(reqModel); m != "" {
+		return m
+	}
+	if resolver, ok := h.llm.(interface {
+		ResolveEffectiveModel(context.Context, bool) (string, error)
+	}); ok {
+		if m, err := resolver.ResolveEffectiveModel(domain.WithModelRole(ctx, domain.ModelRoleAnswer), false); err == nil {
+			return m
+		}
+	}
+	return ""
+}
+
+func (h *AskBotHandler) persistConversationTurn(sessionID, userMsg, assistantClean string) {
+	if h.memory == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(assistantClean) == "" {
+		return
+	}
+	// Persist synchronously in bounded background context so an immediate next turn
+	// sees the completed turn deterministically without goroutine race conditions (FIX-09).
+	bgCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = h.memory.AddMessage(bgCtx, sessionID, domain.Message{Role: "user", Content: userMsg})
+	_ = h.memory.AddMessage(bgCtx, sessionID, domain.Message{Role: "assistant", Content: assistantClean})
+}
+
+func (h *AskBotHandler) recordAnalyticsAsync(queryHash, queryText string, lang domain.Language, elapsedMs int64, sourcesCnt int, blocked bool) {
+	if h.analytics == nil {
+		return
+	}
 	go func() {
 		if err := h.analytics.Record(context.Background(), domain.QueryRecord{
 			QueryHash:  queryHash,
-			QueryText:  req.Message,
-			Language:   req.Language,
-			ResponseMs: elapsed,
-			SourcesCnt: len(sources),
-			IsBlocked:  false,
+			QueryText:  queryText,
+			Language:   lang,
+			ResponseMs: elapsedMs,
+			SourcesCnt: sourcesCnt,
+			IsBlocked:  blocked,
 		}); err != nil {
 			slog.Error("Failed to record analytics", "error", err)
 		}
 	}()
+}
 
-	return &AskBotResult{
-		Sources:   sources,
-		QueryHash: queryHash,
-		StartedAt: start,
-		VariantID: variantID,
-	}, nil
+func filterQualifyingResults(results []domain.SearchResult, queryWords []string) []domain.SearchResult {
+	out := make([]domain.SearchResult, 0, len(results))
+	for _, r := range results {
+		trimmed := strings.TrimSpace(r.Chunk.Text)
+		if trimmed == "" {
+			continue
+		}
+		hasKw := chunkContainsKeyword(trimmed, queryWords)
+
+		// Dual calibration: real hybrid RRF hits carry DenseScore/LexicalScore; simple mocks set Score directly.
+		if r.Channel == "table_reconstructed" || r.Channel == "parent_block" || r.Channel == "neighbor" {
+			if r.Score >= 0.25 || hasKw {
+				out = append(out, r)
+			}
+			continue
+		}
+		if r.DenseScore > 0 || r.LexicalScore > 0 || r.RRFScore > 0 {
+			if r.DenseScore >= 0.34 || r.LexicalScore >= 0.02 || (r.RRFScore > 0 && r.Score >= 0.32) || (r.DenseScore >= 0.28 && hasKw) {
+				out = append(out, r)
+			}
+			continue
+		}
+		// Simple mock SearchResult path
+		if r.Score >= 0.42 || (r.Score >= 0.34 && hasKw) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func writeCleanSSEText(w io.Writer, cleanText string) error {
+	if cleanText == "" {
+		return nil
+	}
+	escaped := strings.ReplaceAll(cleanText, "\n", "\\n")
+	if _, err := fmt.Fprintf(w, "data: %s\n\n", escaped); err != nil {
+		return err
+	}
+	if f, ok := w.(interface{ Flush() }); ok {
+		f.Flush()
+	}
+	return nil
+}
+
+func stripSSEFraming(raw string) string {
+	if !strings.Contains(raw, "data: ") {
+		return raw
+	}
+	var sb strings.Builder
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(line, "data: ") {
+			payload := strings.TrimPrefix(line, "data: ")
+			if payload == "[DONE]" {
+				continue
+			}
+			sb.WriteString(strings.ReplaceAll(payload, "\\n", "\n"))
+		}
+	}
+	return sb.String()
+}
+
+func decodeCachedPayload(raw string, fallbackSources []domain.Source) cachedChatPayload {
+	var p cachedChatPayload
+	if strings.HasPrefix(strings.TrimSpace(raw), "{") {
+		if err := json.Unmarshal([]byte(raw), &p); err == nil && p.Text != "" {
+			if len(p.Sources) == 0 {
+				p.Sources = fallbackSources
+			}
+			return p
+		}
+	}
+	// Cleanly unwrap any legacy SSE-framed value if ever encountered.
+	return cachedChatPayload{
+		Text:    stripSSEFraming(raw),
+		Sources: fallbackSources,
+	}
+}
+
+func sha12Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:6])
 }
 
 // tokenizeQuery splits a query into lowercase keyword tokens,
 // removing stop words (UK/EN) and tokens shorter than 3 runes.
-// Used by chunkContainsKeyword for the keyword-boost relevance gate.
 func tokenizeQuery(q string) []string {
 	words := strings.FieldsFunc(strings.ToLower(q), func(r rune) bool {
 		return r == ' ' || r == '\t' || r == '\n' ||
@@ -380,73 +581,6 @@ func tokenizeQuery(q string) []string {
 	return result
 }
 
-func mergeSearchResults(primary, secondary []domain.SearchResult) []domain.SearchResult {
-	byKey := make(map[string]domain.SearchResult, len(primary)+len(secondary))
-	var order []string
-	add := func(r domain.SearchResult) {
-		key := r.Chunk.ID
-		if key == "" {
-			key = r.Chunk.DocumentName + "|" + r.Chunk.Text
-		}
-		if prev, exists := byKey[key]; exists {
-			if r.Score > prev.Score {
-				byKey[key] = r
-			}
-			return
-		}
-		byKey[key] = r
-		order = append(order, key)
-	}
-	for _, r := range primary {
-		add(r)
-	}
-	for _, r := range secondary {
-		add(r)
-	}
-	out := make([]domain.SearchResult, 0, len(order))
-	for _, k := range order {
-		out = append(out, byKey[k])
-	}
-	return out
-}
-
-func interleaveByDocument(items []domain.SearchResult) []domain.SearchResult {
-	if len(items) <= 1 {
-		return items
-	}
-	var docOrder []string
-	buckets := make(map[string][]domain.SearchResult)
-	for _, item := range items {
-		name := item.Chunk.DocumentName
-		if _, exists := buckets[name]; !exists {
-			docOrder = append(docOrder, name)
-		}
-		buckets[name] = append(buckets[name], item)
-	}
-	if len(docOrder) <= 1 {
-		return items
-	}
-	out := make([]domain.SearchResult, 0, len(items))
-	idx := 0
-	for len(out) < len(items) {
-		progressed := false
-		for _, doc := range docOrder {
-			if idx < len(buckets[doc]) {
-				out = append(out, buckets[doc][idx])
-				progressed = true
-			}
-		}
-		if !progressed {
-			break
-		}
-		idx++
-	}
-	return out
-}
-
-// chunkContainsKeyword returns true if the chunk text contains at least
-// one keyword from the tokenized query. This provides a secondary relevance
-// signal alongside the vector similarity score.
 func chunkContainsKeyword(chunkText string, queryWords []string) bool {
 	lower := strings.ToLower(chunkText)
 	for _, word := range queryWords {

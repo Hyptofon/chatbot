@@ -3,6 +3,7 @@ package chunker
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // TestChunk_BasicSplit tests that the chunker splits text into chunks.
@@ -131,25 +132,148 @@ func TestChunk_SplitsOversizedTablePreservingHeaders(t *testing.T) {
 		t.Fatalf("expected oversized table to split into multiple chunks, got %d", len(chunks))
 	}
 	for i, ch := range chunks {
-		if len(ch.Text) > TargetChunkChars+OverlapChars+300 {
-			t.Errorf("chunk %d unexpectedly oversized: %d bytes", i, len(ch.Text))
+		runeLen := utf8.RuneCountInString(ch.Text)
+		if runeLen > TargetChunkChars+OverlapChars+300 {
+			t.Errorf("chunk %d unexpectedly oversized: %d runes", i, runeLen)
 		}
 		if !strings.Contains(ch.Text, "| Код | Назва компонента | Кредити |") {
 			t.Errorf("chunk %d missing preserved table header", i)
 		}
+		if !utf8.ValidString(ch.Text) {
+			t.Errorf("chunk %d produced invalid UTF-8", i)
+		}
 	}
 }
 
-// PageNumbers tests that the chunk page numbers are correct.
+// TestChunk_PageNumbers verifies real page boundaries (`[[PAGE N]]`) and unpaginated behavior.
 func TestChunk_PageNumbers(t *testing.T) {
 	c := NewChunker()
-	text := strings.Repeat("Великий текстовий блок для тестування. ", 100)
 
-	chunks := c.Chunk("doc-7", "pages.txt", "document", "uk", text)
-
-	for i, ch := range chunks {
-		if ch.PageNumber != i+1 {
-			t.Errorf("chunk %d: expected PageNumber=%d, got %d", i, i+1, ch.PageNumber)
+	// Unpaginated .txt must NOT fabricate sequential page numbers (`PageStart == 0`).
+	plainText := strings.Repeat("Великий текстовий блок для тестування. ", 100)
+	plainChunks := c.Chunk("doc-7", "pages.txt", "document", "uk", plainText)
+	if len(plainChunks) < 2 {
+		t.Fatalf("expected 2+ chunks for plain text, got %d", len(plainChunks))
+	}
+	for i, ch := range plainChunks {
+		if ch.ChunkIndex != i+1 {
+			t.Errorf("chunk %d: expected ChunkIndex=%d, got %d", i, i+1, ch.ChunkIndex)
 		}
+		if ch.PageStart != 0 || ch.PageNumber != 0 {
+			t.Errorf("unpaginated chunk %d: expected PageStart=0, got PageStart=%d PageNumber=%d", i, ch.PageStart, ch.PageNumber)
+		}
+	}
+
+	// Paginated text using [[PAGE N]] markers must assign exact physical page numbers.
+	pagedText := "[[PAGE 3]]\n# Розділ 1\nТекст третьої сторінки.\n\n[[PAGE 7]]\n# Розділ 2\nТекст сьомої сторінки."
+	pagedChunks, parents := c.ChunkStructured("doc-8", "paged.pdf", 1, "pdf", "uk", pagedText)
+	if len(pagedChunks) != 2 || len(parents) != 2 {
+		t.Fatalf("expected 2 sections/chunks, got %d chunks and %d parents", len(pagedChunks), len(parents))
+	}
+	if pagedChunks[0].PageStart != 3 || pagedChunks[0].PageNumber != 3 {
+		t.Errorf("first section expected page 3, got PageStart=%d", pagedChunks[0].PageStart)
+	}
+	if pagedChunks[1].PageStart != 7 || pagedChunks[1].PageNumber != 7 {
+		t.Errorf("second section expected page 7, got PageStart=%d", pagedChunks[1].PageStart)
+	}
+}
+
+func TestChunkStructured_HierarchicalBreadcrumbsAndParentBlocks(t *testing.T) {
+	c := NewChunker()
+	doc := strings.Join([]string{
+		"[[PAGE 2]]",
+		"# 2. Перелік компонент програми",
+		"## 2.1. Обов'язкові дисципліни",
+		"| Код | Назва | Кредити |",
+		"|---|---|---|",
+		"| 01.01 | Вища математика | 5 |",
+		"[[PAGE 3]]",
+		"| Код | Назва | Кредити |",
+		"|---|---|---|",
+		"| 01.02 | Дискретна математика | 4 |",
+		"## 2.2. Практики",
+		"- Виробнича практика",
+		"- Переддипломна практика",
+	}, "\n")
+
+	chunks, parents := c.ChunkStructured("doc-struct", "program.pdf", 2, "curriculum", "uk", doc)
+	if len(chunks) < 3 {
+		t.Fatalf("expected at least 3 structural chunks, got %d", len(chunks))
+	}
+
+	var tableParentID string
+	var tableChunks []int
+	for idx, ch := range chunks {
+		if ch.DocumentVersion != 2 {
+			t.Errorf("chunk %d expected version 2, got %d", idx, ch.DocumentVersion)
+		}
+		if ch.BlockType == "table" {
+			tableChunks = append(tableChunks, idx)
+			if tableParentID == "" {
+				tableParentID = ch.ParentID
+			} else if ch.ParentID != tableParentID {
+				t.Errorf("expected multi-page table continuation to share ParentID")
+			}
+			// Verify repeated header on page 3 was deduplicated cleanly.
+			if strings.Count(ch.Text, "| Код | Назва | Кредити |") != 1 {
+				t.Errorf("expected repeated page-break header row to be deduplicated, got:\n%s", ch.Text)
+			}
+			if !strings.Contains(ch.Text, "Вища математика") || !strings.Contains(ch.Text, "Дискретна математика") {
+				t.Errorf("expected merged multi-page rows inside table chunk, got:\n%s", ch.Text)
+			}
+			if !strings.Contains(ch.RetrievalText, "program.pdf") || !strings.Contains(ch.RetrievalText, "2.1. Обов'язкові дисципліни") {
+				t.Errorf("expected RetrievalText breadcrumbs, got:\n%s", ch.RetrievalText)
+			}
+			if strings.Contains(ch.Text, "Document: program.pdf") {
+				t.Errorf("clean source Text must not be polluted with synthetic Document prefix")
+			}
+		}
+	}
+	if len(tableChunks) == 0 {
+		t.Fatal("expected table chunk")
+	}
+
+	foundMergedParent := false
+	for _, pb := range parents {
+		if pb.ID == tableParentID && pb.PageStart == 2 && pb.PageEnd == 3 {
+			foundMergedParent = true
+		}
+	}
+	if !foundMergedParent {
+		t.Errorf("expected ParentBlock covering pages 2-3 for multi-page table")
+	}
+}
+
+func TestChunkStructured_IdenticalRowsAndUTF8Safety(t *testing.T) {
+	c := NewChunker()
+	// Repeated identical list/table block at different positions must keep unique Chunk IDs
+	// while sharing ContentHash on identical clean body text.
+	doc := "- Repeat item one content line.\n\n# Section B\nSection heading.\n\n- Repeat item one content line."
+	chunks, _ := c.ChunkStructured("doc-dup", "dup.txt", 1, "doc", "en", doc)
+	if len(chunks) != 3 {
+		t.Fatalf("expected 3 chunks, got %d", len(chunks))
+	}
+	if chunks[0].ID == chunks[2].ID {
+		t.Fatalf("duplicate text at different chunk positions collided on ID %s", chunks[0].ID)
+	}
+	if chunks[0].ContentHash != chunks[2].ContentHash {
+		t.Errorf("identical clean text should share ContentHash: %s vs %s", chunks[0].ContentHash, chunks[2].ContentHash)
+	}
+
+	// Ensure Cyrillic multi-byte prose splits strictly on valid UTF-8 runes and respects heading boundary.
+	cSmall := NewWithConfig(120, 30, 20)
+	cyr := "# Перший розділ\n" + strings.Repeat("Український текст без втрат байтів. ", 12) + "\n\n# Другий розділ\nКороткий новий розділ."
+	cyrChunks, _ := cSmall.ChunkStructured("doc-cyr", "cyr.txt", 1, "doc", "uk", cyr)
+	if len(cyrChunks) < 3 {
+		t.Fatalf("expected >= 3 chunks, got %d", len(cyrChunks))
+	}
+	for i, ch := range cyrChunks {
+		if !utf8.ValidString(ch.Text) {
+			t.Errorf("chunk %d invalid UTF-8", i)
+		}
+	}
+	last := cyrChunks[len(cyrChunks)-1]
+	if strings.Contains(last.Text, "Український текст") {
+		t.Errorf("overlap bled across heading boundary into next section: %q", last.Text)
 	}
 }

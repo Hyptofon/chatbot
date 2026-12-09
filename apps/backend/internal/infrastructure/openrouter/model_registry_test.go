@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -230,11 +231,76 @@ func TestExtractPDFTextRetriesWithCloudflareAIOn402(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExtractPDFText failed: %v", err)
 	}
-	if text != "Розпізнаний текст документа" {
+	if !strings.Contains(text, "Розпізнаний текст документа") || !strings.Contains(text, "[[PAGE 1]]") {
 		t.Fatalf("unexpected extracted text: %q", text)
 	}
 	if chatCalls != 2 {
 		t.Fatalf("expected 2 calls (initial + cloudflare-ai fallback), got %d", chatCalls)
+	}
+}
+
+func TestExtractPDFTextRejectsLengthTruncation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"data":[{"id":"google/gemini-2.0-flash-exp:free","name":"Gemini Flash","context_length":100000,"pricing":{"prompt":"0","completion":"0"},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}}]}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"content":"Partial output cut off"}}]}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient("sk-test")
+	client.SetEndpointsForTest(srv.URL+"/models", srv.URL+"/chat")
+
+	_, err := client.ExtractPDFText(context.Background(), "partial.pdf", []byte("%PDF-1.4 synthetic"))
+	if !errors.Is(err, ErrExtractionTruncated) {
+		t.Fatalf("expected ErrExtractionTruncated when finish_reason=length, got %v", err)
+	}
+}
+
+func TestStreamCleanAnswer_FinishReasonAndRetryBody(t *testing.T) {
+	attempts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"openai/gpt-oss-120b:free","name":"GPT OSS","context_length":65536,"pricing":{"prompt":"0","completion":"0"},"architecture":{"input_modalities":["text"],"output_modalities":["text"]}}]}`))
+			return
+		}
+		rawBody, _ := io.ReadAll(r.Body)
+		if len(rawBody) == 0 {
+			t.Errorf("attempt %d received empty request body after retry", attempts)
+		}
+		attempts++
+		if attempts == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("busy"))
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Привіт \"},\"finish_reason\":\"\"}]}\n\n"))
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"світ\"},\"finish_reason\":\"length\"}]}\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	client := NewClient("sk-test")
+	client.SetEndpointsForTest(srv.URL+"/models", srv.URL+"/chat")
+
+	var deltas []string
+	res, err := client.StreamCleanAnswer(context.Background(), "sys", "hello", "ctx", domain.LangUk, func(delta string) error {
+		deltas = append(deltas, delta)
+		return nil
+	})
+	if !errors.Is(err, domain.ErrResponseTruncated) {
+		t.Fatalf("expected ErrResponseTruncated, got %v", err)
+	}
+	if res.Text != "Привіт світ" || len(deltas) != 2 {
+		t.Fatalf("expected clean accumulated tokens, got %q (%v)", res.Text, deltas)
+	}
+	if attempts != 2 {
+		t.Errorf("expected retry replay with non-empty body on 503, attempts=%d", attempts)
 	}
 }
 

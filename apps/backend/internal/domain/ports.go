@@ -28,6 +28,35 @@ type VectorStore interface {
 	RenameDocumentPayload(ctx context.Context, documentID string, newName string) error
 }
 
+// DocumentVersionRecord tracks staging, active, and failed index versions for atomic reindexing.
+type DocumentVersionRecord struct {
+	DocumentID     string
+	Version        int
+	Status         string // staging | active | failed | superseded
+	ChunkCount     int
+	EmbeddingModel string
+	Error          string
+	CreatedAt      time.Time
+	ActivatedAt    *time.Time
+}
+
+// StructuralVectorStore extends VectorStore with separated dense/lexical retrieval,
+// hierarchical parent-child & neighbor chunk expansion, table reconstruction queries,
+// and atomic versioned document reindexing.
+type StructuralVectorStore interface {
+	VectorStore
+	DenseSearch(ctx context.Context, query string, topK int) ([]SearchResult, error)
+	LexicalSearch(ctx context.Context, query string, topK int) ([]SearchResult, error)
+	HybridSearchRRF(ctx context.Context, query string, topK int) ([]SearchResult, error)
+	GetParentBlocksByIDs(ctx context.Context, parentIDs []string) ([]ParentBlock, error)
+	GetChunksByTableID(ctx context.Context, documentID string, version int, tableID string) ([]Chunk, error)
+	GetNeighborChunks(ctx context.Context, documentID string, version int, chunkIndex, delta int, sectionID string) ([]Chunk, error)
+	NextDocumentVersion(ctx context.Context, documentID string) (int, error)
+	StageDocumentVersion(ctx context.Context, documentID, docName string, version int, chunks []Chunk, parents []ParentBlock, embeddingModel string) error
+	ActivateDocumentVersion(ctx context.Context, documentID string, version int, purgeOld bool) error
+	RollbackDocumentVersion(ctx context.Context, documentID string, version int, reason string) error
+}
+
 // LLMClient defines the contract for a large language model provider.
 // Implemented by openrouter.Client.
 type LLMClient interface {
