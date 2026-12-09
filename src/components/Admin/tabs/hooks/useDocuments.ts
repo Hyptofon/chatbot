@@ -50,8 +50,8 @@ export function useDocuments() {
       const startedAt = Date.now();
       await new Promise<void>((resolve, reject) => {
         const check = async () => {
-          if (Date.now() - startedAt > 5 * 60 * 1000) {
-            reject(new Error("Час очікування закінчився (5 хв)"));
+          if (Date.now() - startedAt > 10 * 60 * 1000) {
+            reject(new Error("Час очікування закінчився (10 хв)"));
             return;
           }
           try {

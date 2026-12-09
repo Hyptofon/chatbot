@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -134,9 +135,37 @@ func (h *ChatHandler) StreamChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
 
-	result, err := h.askBot.Handle(ctx, queries.AskBotQuery{Request: &req}, &sseWriter{w: w, flusher: flusher})
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Now().Add(45 * time.Second))
+
+	sw := &sseWriter{w: w, flusher: flusher, rc: rc}
+
+	stopHeartbeat := make(chan struct{})
+	var hbWG sync.WaitGroup
+	hbWG.Add(1)
+	go func() {
+		defer hbWG.Done()
+		ticker := time.NewTicker(12 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-stopHeartbeat:
+				return
+			case <-ticker.C:
+				sw.WriteComment("keepalive")
+			}
+		}
+	}()
+
+	result, err := h.askBot.Handle(ctx, queries.AskBotQuery{Request: &req}, sw)
+	close(stopHeartbeat)
+	hbWG.Wait()
+
 	if err != nil {
 		metrics.ChatRequestsTotal.WithLabelValues(string(req.Language), "error").Inc()
 		slog.Error("RAG pipeline error",
@@ -151,8 +180,8 @@ func (h *ChatHandler) StreamChat(w http.ResponseWriter, r *http.Request) {
 	metrics.ChatRequestsTotal.WithLabelValues(string(req.Language), "ok").Inc()
 	metrics.ChatLatencySeconds.WithLabelValues(string(req.Language)).Observe(time.Since(chatStart).Seconds())
 
+	_ = rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	writeSSEMeta(w, flusher, result.QueryHash)
-
 	writeSources(w, flusher, result.Sources)
 	fmt.Fprintf(w, "data: [DONE]\n\n")
 	flusher.Flush()
@@ -216,17 +245,35 @@ func (h *ChatHandler) SubmitFeedback(w http.ResponseWriter, r *http.Request) {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-// sseWriter is an io.Writer wrapper for SSE streaming.
+// sseWriter is a thread-safe io.Writer wrapper for SSE streaming with per-write deadline extension.
 type sseWriter struct {
+	mu      sync.Mutex
 	w       http.ResponseWriter
 	flusher http.Flusher
+	rc      *http.ResponseController
 }
 
-// Write writes the given byte slice to the response writer and flushes the flusher.
+// Write writes the given byte slice to the response writer, extends the write deadline, and flushes.
 func (sw *sseWriter) Write(p []byte) (n int, err error) {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	if sw.rc != nil {
+		_ = sw.rc.SetWriteDeadline(time.Now().Add(45 * time.Second))
+	}
 	n, err = sw.w.Write(p)
 	sw.flusher.Flush()
 	return
+}
+
+// WriteComment emits an SSE comment line (e.g. `: keepalive`) without triggering client message handlers.
+func (sw *sseWriter) WriteComment(comment string) {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	if sw.rc != nil {
+		_ = sw.rc.SetWriteDeadline(time.Now().Add(45 * time.Second))
+	}
+	_, _ = fmt.Fprintf(sw.w, ": %s\n\n", comment)
+	sw.flusher.Flush()
 }
 
 // writeSSEToken writes an SSE token to the response writer.

@@ -5,6 +5,7 @@ package cache
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,6 +23,7 @@ type MemoryCache struct {
 	mu         sync.RWMutex
 	entries    map[string]cacheEntry
 	maxEntries int
+	epoch      atomic.Int64
 }
 
 // NewMemoryCache creates a MemoryCache capped at maxEntries and starts a
@@ -35,6 +37,7 @@ func NewMemoryCache(ctx context.Context, maxEntries int) *MemoryCache {
 		entries:    make(map[string]cacheEntry),
 		maxEntries: maxEntries,
 	}
+	c.epoch.Store(1)
 
 	if ctx != nil {
 		go func() {
@@ -106,6 +109,35 @@ func (c *MemoryCache) Delete(_ context.Context, key string) error {
 	delete(c.entries, key)
 	c.mu.Unlock()
 	return nil
+}
+
+// Epoch returns the active invalidation generation counter.
+func (c *MemoryCache) Epoch() int64 {
+	if c == nil {
+		return 1
+	}
+	return c.epoch.Load()
+}
+
+// BumpEpoch increments the generation counter and purges existing entries
+// so document, model, or prompt updates immediately invalidate cached answers.
+func (c *MemoryCache) BumpEpoch() int64 {
+	if c == nil {
+		return 1
+	}
+	next := c.epoch.Add(1)
+	c.Clear()
+	return next
+}
+
+// Clear deletes all entries currently held in the cache.
+func (c *MemoryCache) Clear() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.entries = make(map[string]cacheEntry)
+	c.mu.Unlock()
 }
 
 func (c *MemoryCache) cleanupExpired() {

@@ -25,6 +25,9 @@ var ErrModelUnavailable = errors.New("model_unavailable")
 // (e.g. batch-only variant, non-text output, or missing vision support).
 var ErrModelIncompatible = errors.New("model_incompatible")
 
+// ErrResponseTruncated is returned when upstream streaming stops due to token limits (`finish_reason == "length"`).
+var ErrResponseTruncated = errors.New("response_truncated")
+
 // Language represents the ISO 639-1 language code used throughout the system
 // for prompt selection, response formatting, and analytics segmentation.
 type Language string
@@ -324,9 +327,28 @@ type SuggestedQuestion struct {
 	Priority int      `json:"priority"` // Lower = shown first.
 }
 
-type modelOverrideContextKey struct{}
+// ModelRole distinguishes dedicated AI responsibilities so chat selection does not
+// unintentionally alter indexing, embeddings, OCR, or utility tasks.
+type ModelRole string
 
-// WithModelOverride attaches an optional request-scoped OpenRouter model ID to ctx.
+const (
+	ModelRoleAnswer     ModelRole = "answer"
+	ModelRoleEmbedding  ModelRole = "embedding"
+	ModelRoleExtraction ModelRole = "extraction"
+	ModelRoleUtility    ModelRole = "utility"
+)
+
+// StreamResult carries clean accumulated assistant text and upstream completion metadata.
+type StreamResult struct {
+	Text         string `json:"text"`
+	Model        string `json:"model"`
+	FinishReason string `json:"finish_reason"`
+}
+
+type modelOverrideContextKey struct{}
+type modelRoleContextKey struct{}
+
+// WithModelOverride attaches an optional request-scoped OpenRouter model ID for answer generation.
 func WithModelOverride(ctx context.Context, modelID string) context.Context {
 	trimmed := strings.TrimSpace(modelID)
 	if trimmed == "" {
@@ -344,4 +366,23 @@ func ModelOverrideFromContext(ctx context.Context) string {
 		return val
 	}
 	return ""
+}
+
+// WithModelRole marks the AI responsibility role on ctx.
+func WithModelRole(ctx context.Context, role ModelRole) context.Context {
+	if role == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, modelRoleContextKey{}, role)
+}
+
+// ModelRoleFromContext returns the active ModelRole from ctx (defaults to ModelRoleAnswer).
+func ModelRoleFromContext(ctx context.Context) ModelRole {
+	if ctx == nil {
+		return ModelRoleAnswer
+	}
+	if val, ok := ctx.Value(modelRoleContextKey{}).(ModelRole); ok && val != "" {
+		return val
+	}
+	return ModelRoleAnswer
 }

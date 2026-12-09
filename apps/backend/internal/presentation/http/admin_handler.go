@@ -40,6 +40,18 @@ type AdminHandler struct {
 	settingsRepo       *postgres.AdminSettingsRepo
 	cookieSameSiteNone bool
 	refreshCookiePath  string
+	onCacheInvalidate  func()
+}
+
+// SetOnCacheInvalidate registers a callback invoked whenever document metadata or prompts change.
+func (h *AdminHandler) SetOnCacheInvalidate(fn func()) {
+	h.onCacheInvalidate = fn
+}
+
+func (h *AdminHandler) invalidateCache() {
+	if h.onCacheInvalidate != nil {
+		h.onCacheInvalidate()
+	}
 }
 
 // NewAdminHandler creates an AdminHandler with password authentication.
@@ -498,6 +510,7 @@ func (h *AdminHandler) HandleRenameDocument(w http.ResponseWriter, r *http.Reque
 			slog.Error("pgvector rename payload failed", "error", err)
 		}
 	}
+	h.invalidateCache()
 
 	if h.auditRepo != nil {
 		adminEmail := AdminEmailFromCtx(r.Context())
@@ -610,6 +623,7 @@ func (h *AdminHandler) HandleTogglePromptActive(w http.ResponseWriter, r *http.R
 		jsonError(w, "db_error", "Failed to update prompt status", http.StatusInternalServerError)
 		return
 	}
+	h.invalidateCache()
 
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
@@ -636,6 +650,7 @@ func (h *AdminHandler) HandleUpdatePrompt(w http.ResponseWriter, r *http.Request
 		jsonError(w, "db_error", "Failed to update prompt", http.StatusInternalServerError)
 		return
 	}
+	h.invalidateCache()
 
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
@@ -654,6 +669,7 @@ func (h *AdminHandler) HandleDeletePrompt(w http.ResponseWriter, r *http.Request
 		jsonError(w, "db_error", "Failed to delete prompt", http.StatusInternalServerError)
 		return
 	}
+	h.invalidateCache()
 
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})

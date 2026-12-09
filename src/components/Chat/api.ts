@@ -115,13 +115,71 @@ export function streamChat(
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let currentEvent = "message";
 
+      const INACTIVITY_TIMEOUT_MS = 45000;
       let timeoutId: ReturnType<typeof setTimeout> | undefined;
       const resetTimeout = () => {
         clearTimeout(timeoutId);
         timeoutId = setTimeout(() => {
-          controller.abort(new Error("Network timeout: no data received for 15s"));
-        }, 15000);
+          controller.abort(new Error("Network timeout: no data received for 45s"));
+        }, INACTIVITY_TIMEOUT_MS);
+      };
+
+      const processLine = (line: string) => {
+        if (line === "") {
+          currentEvent = "message";
+          return;
+        }
+        if (line.startsWith(":")) {
+          // SSE keepalive comment keeps stream alive without emitting tokens.
+          return;
+        }
+        if (line.startsWith("event: ")) {
+          currentEvent = line.slice(7).trim();
+          return;
+        }
+        if (!line.startsWith("data: ")) {
+          return;
+        }
+
+        const data = line.slice(6);
+        if (data === "[DONE]") {
+          callbacks.onDone();
+          return;
+        }
+
+        if (currentEvent === "sources") {
+          try {
+            const parsed = JSON.parse(data);
+            if (Array.isArray(parsed)) {
+              callbacks.onSources(parsed as Source[]);
+            }
+          } catch {}
+          return;
+        }
+        if (currentEvent === "meta") {
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed?.query_hash) {
+              callbacks.onMeta(parsed.query_hash);
+            }
+          } catch {}
+          return;
+        }
+        if (currentEvent === "error") {
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed?.error) {
+              callbacks.onError(parsed.error, parsed.message ?? "Unknown error");
+              return;
+            }
+          } catch {}
+          callbacks.onError("stream_error", data);
+          return;
+        }
+
+        callbacks.onToken(data.replace(/\\n/g, "\n"));
       };
 
       resetTimeout();
@@ -131,6 +189,12 @@ export function streamChat(
         resetTimeout();
         if (done) {
           clearTimeout(timeoutId);
+          buffer += decoder.decode();
+          if (buffer.trim() !== "") {
+            for (const rem of buffer.split("\n")) {
+              processLine(rem.replace(/\r$/, ""));
+            }
+          }
           break;
         }
 
@@ -138,40 +202,12 @@ export function streamChat(
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
 
-        for (const line of lines) {
-          if (line.startsWith("event: error")) continue;
-          if (line.startsWith("event: sources")) continue;
-          if (line.startsWith("event: meta")) continue;
-
-          if (line.startsWith("data: ")) {
-            const data = line.slice(6);
-
-            if (data === "[DONE]") {
-              callbacks.onDone();
-              continue;
-            }
-
-            if (data.startsWith("[") || data.startsWith("{")) {
-              try {
-                const parsed = JSON.parse(data);
-                if (Array.isArray(parsed)) {
-                  callbacks.onSources(parsed as Source[]);
-                } else if (parsed.query_hash) {
-                  callbacks.onMeta(parsed.query_hash);
-                } else if (parsed.error) {
-                  callbacks.onError(parsed.error, parsed.message ?? "Unknown error");
-                }
-              } catch {
-                callbacks.onToken(data.replace(/\\n/g, "\n"));
-              }
-              continue;
-            }
-            callbacks.onToken(data.replace(/\\n/g, "\n"));
-          }
+        for (const rawLine of lines) {
+          processLine(rawLine.replace(/\r$/, ""));
         }
       }
     } catch (err) {
-      if ((err as Error).name !== "AbortError" && (err as Error).message !== "Network timeout: no data received for 15s") {
+      if ((err as Error).name !== "AbortError" && !String((err as Error).message).includes("Network timeout")) {
         callbacks.onError("network_error", (err as Error).message);
       } else if ((err as Error).message === "Network timeout: no data received for 15s") {
         callbacks.onError("timeout", "Network connection timed out.");
