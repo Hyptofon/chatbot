@@ -38,6 +38,21 @@ $env:TEST_DATABASE_URL = "postgres://postgres:postgres@localhost:5432/chatbot?ss
 go test -tags=integration -v -count=1 ./internal/testing/integration/...
 ```
 
+Optional live diagnostics & benchmarks against running PostgreSQL + `.env` OpenRouter:
+```powershell
+# Trace full retrieval -> table reconstruction -> context assembly for a live query
+$env:RUN_LIVE_DIAG = "1"
+go test -tags=integration -v -count=1 -run TestDiagGate05_LiveTrace ./internal/testing/integration/...
+
+# Universal multi-format live BGE-M3 validation (DOCX, Digital PDF, Multi-page UK table, Same-filename isolation)
+$env:RUN_GATE07_LIVE = "1"
+go test -tags=integration -v -count=1 -run TestGate07_UniversalMultiFormat_LiveEmbeddings_Postgres ./internal/testing/integration/...
+
+# Isolated 2,000-vector HNSW vs Exact Search benchmark + EXPLAIN ANALYZE
+$env:RUN_HNSW_BENCH = "1"
+go test -tags=integration -v -count=1 -run TestPostgres_Isolated_HNSW_RecallAndExplainAnalyze ./internal/testing/integration/...
+```
+
 To verify compilation even without PostgreSQL running:
 ```powershell
 cd apps/backend

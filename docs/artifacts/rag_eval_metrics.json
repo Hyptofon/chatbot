@@ -1,54 +1,26 @@
 {
-  "generated_at": "2026-12-09T09:42:42Z",
+  "generated_at": "2026-12-09T10:53:38Z",
   "total_cases": 7,
   "legacy_avg_doc_recall": 1,
   "fixed_avg_doc_recall": 1,
   "legacy_avg_fact_recall": 0.047619047619047616,
   "fixed_avg_fact_recall": 1,
   "holdout_avg_fact_recall": 1,
-  "latency_p50_ms": 1.008,
-  "latency_p95_ms": 14.573,
+  "latency_p50_ms": 8.832,
+  "latency_p95_ms": 14.524,
   "local_pdf_digital_metrics": [
     {
-      "filename": "79e10e897a710de2.pdf",
+      "filename": "6096e610cd2985c7.pdf",
+      "pages_total": 19,
+      "digital_pages": 0,
+      "need_ocr_pages": 19,
+      "digital_chars": 0
+    },
+    {
+      "filename": "ca2ed68085635033.pdf",
       "pages_total": 18,
       "digital_pages": 0,
       "need_ocr_pages": 18,
-      "digital_chars": 0
-    },
-    {
-      "filename": "afa85a7f4c4c80bf.pdf",
-      "pages_total": 19,
-      "digital_pages": 0,
-      "need_ocr_pages": 19,
-      "digital_chars": 0
-    },
-    {
-      "filename": "c694970f39ec3418.pdf",
-      "pages_total": 19,
-      "digital_pages": 0,
-      "need_ocr_pages": 19,
-      "digital_chars": 0
-    },
-    {
-      "filename": "e2c2971b41c966d7.pdf",
-      "pages_total": 18,
-      "digital_pages": 0,
-      "need_ocr_pages": 18,
-      "digital_chars": 0
-    },
-    {
-      "filename": "f0eaf08875e93f13.pdf",
-      "pages_total": 19,
-      "digital_pages": 0,
-      "need_ocr_pages": 19,
-      "digital_chars": 0
-    },
-    {
-      "filename": "fd8799fd1221bda6.pdf",
-      "pages_total": 19,
-      "digital_pages": 0,
-      "need_ocr_pages": 19,
       "digital_chars": 0
     }
   ],
@@ -60,7 +32,7 @@
       "fixed_doc_recall": 1,
       "legacy_fact_recall": 0,
       "fixed_fact_recall": 1,
-      "latency_ms": 4.033
+      "latency_ms": 2.037
     },
     {
       "name": "Regression_MultiDoc_CS_And_EK_Combined",
@@ -69,7 +41,7 @@
       "fixed_doc_recall": 1,
       "legacy_fact_recall": 0,
       "fixed_fact_recall": 1,
-      "latency_ms": 0
+      "latency_ms": 11.653
     },
     {
       "name": "Universal_SaaS_Contract_SLA_Credit",
@@ -78,7 +50,7 @@
       "fixed_doc_recall": 1,
       "legacy_fact_recall": 0,
       "fixed_fact_recall": 1,
-      "latency_ms": 1.018
+      "latency_ms": 8.832
     },
     {
       "name": "Universal_Identical_Filename_Isolation_API_Specs",
@@ -87,7 +59,7 @@
       "fixed_doc_recall": 1,
       "legacy_fact_recall": 0.3333333333333333,
       "fixed_fact_recall": 1,
-      "latency_ms": 0.995
+      "latency_ms": 13.723
     },
     {
       "name": "Universal_Finance_MultiPage_Table_UK",
@@ -96,7 +68,7 @@
       "fixed_doc_recall": 1,
       "legacy_fact_recall": 0,
       "fixed_fact_recall": 1,
-      "latency_ms": 14.573
+      "latency_ms": 4.156
     },
     {
       "name": "Holdout_Security_Runbook_SEV1",
@@ -105,7 +77,7 @@
       "fixed_doc_recall": 1,
       "legacy_fact_recall": 0,
       "fixed_fact_recall": 1,
-      "latency_ms": 1.008
+      "latency_ms": 8.015
     },
     {
       "name": "Holdout_Insurance_Coverage_UK",
@@ -114,7 +86,7 @@
       "fixed_doc_recall": 1,
       "legacy_fact_recall": 0,
       "fixed_fact_recall": 1,
-      "latency_ms": 0.987
+      "latency_ms": 14.524
     }
   ]
 }
