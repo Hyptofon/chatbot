@@ -49,16 +49,15 @@ Honest verification status per Global Engineering Policy:
 |---|---|---|
 | Go Unit & Regression Suites (`13` packages) | **PASS** | `go test -count=1 ./...` + `go test -v -count=1 ./internal/testing/eval/...` (`exit 0`) |
 | Frontend TypeScript & Production Build | **PASS** | `npx astro check` (`0` errors, `0` warnings) & `npm run build` (`exit 0`) |
-| PostgreSQL Integration Suite Compile | **PASS** | `go test -tags=integration -c ./internal/testing/integration` (`exit 0`) |
-| Live PostgreSQL + pgvector Runtime Execution | **BLOCKED** | Local Docker Desktop (`//./pipe/dockerDesktopLinuxEngine`) and PostgreSQL TCP `127.0.0.1:5432` daemon are stopped in this environment (`PG_5432_TCP=False`). Must be executed in an environment with running `pgvector/pgvector:pg16`. |
-| Live OpenRouter End-to-End Inference | **BLOCKED** | Requires live PostgreSQL + active OpenRouter API quota (`OPENROUTER_API_KEY`) for external LLM/embedding calls. |
+| Live PostgreSQL + pgvector Integration Suite (`TestPostgres_HybridRRF_TableReconstruction_And_AtomicReindex`) | **PASS** | `go test -tags=integration -v -count=1 ./internal/testing/integration/...` passed (`1.002s`, Postgres test `0.47s`) on `pgvector/pgvector:pg16` (`chatbot-postgres`); migration v2 applied cleanly preserving all `136` existing active chunks (`75` + `61`); live FTS `'simple'` `ts_rank_cd` and `<=>` cosine execution (`1.124 ms`) verified |
+| Live OpenRouter End-to-End LLM Inference | **NOT RUN (needs API quota session)** | Code paths verified via unit/mock & HTTP tests; live OpenRouter PDF OCR & answer streaming should be triggered on running app/reindex |
 | PDF Digital Layer Inspection (6 stored PDFs) | **VERIFIED** | `parser.InspectPDFDigitalLayer` confirmed `0` digital chars (`18/18` & `19/19` OCR-dependent scanned pages). |
 
 ---
 
 ## 4. Residual Constraints & Next Operational Steps
 
-1. **Run Real DB Verification:** Start Docker PostgreSQL (`docker compose up -d postgres`) and run `go test -tags=integration -v ./internal/testing/integration/...` with `TEST_DATABASE_URL` set to execute live SQL migrations, HNSW vs exact search checks, GIN FTS, and concurrent staging/rollback transactions.
+1. **Reindex Legacy Documents to Upgrade Schema Metadata:** The two existing documents (`79e10e897a710de2`, `fd8799fd1221bda6`) remain safely searchable at `active_version = 1` (`136` chunks). Running atomic reindex in `/admin` (or `/reindex`) populates `v2` `table_id`/`parent_id`/`heading_path` metadata without risking loss of `v1`.
 2. **Scanned PDF Dependency:** Because the sample curriculum PDFs contain purely scanned images without an embedded text layer, OCR fidelity remains bounded by either OpenRouter vision/file model quality (`EXTRACTION_MODEL`) or Linux container `pdftoppm` + `tesseract` availability.
-3. **Optional Live Calibration:** Execute live end-to-end chat queries against real OpenRouter keys once PostgreSQL is started to verify end-to-end TTFT and complete list rendering on the 39-row curriculum PDFs tracked in Issue #1.
+3. **Optional Live Calibration:** Execute live end-to-end chat queries against real OpenRouter keys after atomic reindex to confirm live TTFT and full list rendering on the 39-row curriculum PDFs tracked in Issue #1.
 
