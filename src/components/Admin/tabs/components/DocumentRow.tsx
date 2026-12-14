@@ -1,7 +1,15 @@
 import { useState } from "react";
 import { motion } from "motion/react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { FileText, MoreVertical, Eye, PencilLine, RotateCw, Trash2, Loader2 } from "lucide-react";
+import {
+  FileText,
+  MoreVertical,
+  Eye,
+  PencilLine,
+  RotateCw,
+  Trash2,
+  Loader2,
+} from "lucide-react";
 import { Badge } from "../../ui";
 import type { DocumentRecord } from "../../api";
 
@@ -48,7 +56,10 @@ export function DocumentRow({
       exit={{ opacity: 0, x: 8 }}
       className="group border-b border-border/40 last:border-0 hover:bg-muted/50 transition-colors"
     >
-      <td className="flex items-center gap-2.5 px-3 py-3 font-medium text-foreground">
+      <td
+        data-label="Файл"
+        className="flex items-center gap-2.5 px-3 py-3 font-medium text-foreground"
+      >
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10">
           <FileText size={14} className="text-primary" />
         </div>
@@ -73,18 +84,39 @@ export function DocumentRow({
         )}
         {reindexing && (
           <span title="Реіндексація...">
-            <Loader2 size={13} className="animate-spin text-primary shrink-0" aria-label="Реіндексація..." />
+            <Loader2
+              size={13}
+              className="animate-spin text-primary shrink-0"
+              aria-label="Реіндексація..."
+            />
           </span>
         )}
       </td>
-      <td className="px-3 py-3"><Badge color="cyan">{d.doc_type || "pdf"}</Badge></td>
-      <td className="px-3 py-3">{d.language === "uk" ? "🇺🇦" : "🇬🇧"}</td>
-      <td className="px-3 py-3 text-muted-foreground tabular-nums">{d.chunk_count}</td>
-      <td className="px-3 py-3 text-xs text-muted-foreground opacity-80">{d.uploaded_at?.slice(0, 10) ?? "—"}</td>
-      <td className="px-3 py-3 text-right">
+      <td data-label="Тип" className="px-3 py-3">
+        <Badge color="cyan">{d.doc_type || "pdf"}</Badge>
+      </td>
+      <td data-label="Мова" className="px-3 py-3">
+        {d.language === "uk" ? "UA" : "EN"}
+      </td>
+      <td
+        data-label="Фрагментів"
+        className="px-3 py-3 text-muted-foreground tabular-nums"
+      >
+        {d.chunk_count}
+      </td>
+      <td
+        data-label="Дата"
+        className="px-3 py-3 text-xs text-muted-foreground opacity-80"
+      >
+        {d.uploaded_at?.slice(0, 10) ?? "—"}
+      </td>
+      <td data-label="Дії" className="px-3 py-3 text-right">
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button className="rounded-lg p-1.5 text-muted-foreground transition-all hover:bg-muted hover:text-foreground focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer">
+            <button
+              aria-label="Дії з документом"
+              className="rounded-lg p-1.5 text-muted-foreground transition-all hover:bg-muted hover:text-foreground focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
+            >
               <MoreVertical size={16} />
             </button>
           </DropdownMenu.Trigger>

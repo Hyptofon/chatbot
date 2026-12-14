@@ -1,0 +1,37 @@
+---
+import "../styles/global.css";
+import "../styles/admin.css";
+import KnowledgeArch from "../components/KnowledgeArch";
+import BrandMark from "../components/BrandMark.astro";
+Astro.response.status = 404;
+---
+
+<!doctype html>
+<html lang="uk" class="dark administration">
+  <head
+    ><meta charset="UTF-8" /><meta
+      name="viewport"
+      content="width=device-width, initial-scale=1"
+    /><meta name="robots" content="noindex" /><title>
+      Сторінку не знайдено — Kafedra.AI
+    </title><link rel="icon" href="/favicon.svg" /></head
+  >
+  <body
+    ><div class="admin-entry">
+      <header class="admin-bar">
+        <a class="admin-brand" href="/"><BrandMark />Kafedra<span>.AI</span></a>
+      </header>
+      <main>
+        <div>
+          <p class="admin-kicker">Помилка 404</p>
+          <h1>Сторінку<br /><em>не знайдено.</em></h1>
+          <a class="admin-submit" href="/"
+            >На головну <span aria-hidden="true">↗</span></a
+          >
+        </div>
+        <KnowledgeArch />
+      </main>
+      <footer>Острозька академія<a href="/chat">Відкрити чат ↗</a></footer>
+    </div></body
+  >
+</html>

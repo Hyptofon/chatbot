@@ -1,3 +1,4 @@
+import { LoadError } from "../ui";
 import { MessageSquareDashed } from "lucide-react";
 import { AnimatedSection, GlassCard, PageGuide, TabLoader } from "../ui";
 import { CreatePromptModal } from "./components/CreatePromptModal";
@@ -9,6 +10,8 @@ import { usePrompts } from "./hooks/usePrompts";
 
 export function PromptsTab() {
   const {
+    failed,
+    loadPrompts,
     prompts,
     loading,
     isCreating,
@@ -33,12 +36,18 @@ export function PromptsTab() {
   } = usePrompts();
 
   if (loading) return <TabLoader />;
+  if (failed) return <LoadError retry={loadPrompts} />;
 
   return (
     <div className="space-y-6">
-      <AnimatedSection i={0} className="flex flex-wrap items-center justify-between gap-4">
+      <AnimatedSection
+        i={0}
+        className="flex flex-wrap items-center justify-between gap-4"
+      >
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-foreground">A/B Промпти</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-foreground">
+            Системні промпти
+          </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
             Керуйте системними інструкціями для чат-бота
           </p>

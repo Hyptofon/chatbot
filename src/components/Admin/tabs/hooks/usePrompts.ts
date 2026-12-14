@@ -11,6 +11,7 @@ import {
 
 export function usePrompts() {
   const [prompts, setPrompts] = useState<PromptVariant[]>([]);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Create Modal State
@@ -35,12 +36,13 @@ export function usePrompts() {
   const [deleteLoading, setDeleteLoading] = useState(false);
 
   const loadPrompts = useCallback(async () => {
+    setFailed(false);
     setLoading(true);
     try {
       const data = await fetchPrompts();
       setPrompts(data || []);
     } catch (e) {
-      console.error(e);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -64,7 +66,12 @@ export function usePrompts() {
     setIsCreating(true);
     try {
       await createPrompt(newPrompt);
-      setNewPrompt({ name: "", language: "uk", prompt_text: "", is_active: false });
+      setNewPrompt({
+        name: "",
+        language: "uk",
+        prompt_text: "",
+        is_active: false,
+      });
       setCreateOpen(false);
       toast.success("Новий промпт створено!");
       await loadPrompts();
@@ -118,6 +125,7 @@ export function usePrompts() {
   };
 
   return {
+    failed,
     prompts,
     loading,
     createOpen,

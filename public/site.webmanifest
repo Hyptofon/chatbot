@@ -1,12 +1,12 @@
 {
-  "name": "AI Chatbot",
-  "short_name": "Chatbot",
+  "name": "Kafedra.AI",
+  "short_name": "Kafedra.AI",
   "lang": "uk-UA",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#090b0e",
-  "background_color": "#090b0e",
+  "theme_color": "#0b1020",
+  "background_color": "#0b1020",
   "icons": [
     {
       "src": "/web-app-manifest-192x192.png",

@@ -3,23 +3,28 @@ export type ThemeMode = "light" | "dark" | "system";
 const STORAGE_KEY = "admin_theme";
 
 /**
- * Gets saved theme preference or defaults to 'system'.
+ * Gets saved theme preference or defaults to 'dark'.
  */
 export function getSavedTheme(): ThemeMode {
-  if (typeof window === "undefined") return "system";
+  if (typeof window === "undefined") return "dark";
   const saved = localStorage.getItem(STORAGE_KEY) as ThemeMode;
   if (saved === "light" || saved === "dark" || saved === "system") {
     return saved;
   }
-  return "system";
+  return "dark";
 }
 
 /**
  * Resolves the effective theme ('light' or 'dark') taking System preference into account.
  */
-export function getResolvedTheme(mode: ThemeMode = getSavedTheme()): "light" | "dark" {
+export function getResolvedTheme(
+  mode: ThemeMode = getSavedTheme(),
+): "light" | "dark" {
   if (mode === "system") {
-    if (typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches
+    ) {
       return "dark";
     }
     return "light";
@@ -54,9 +59,11 @@ export function setTheme(mode: ThemeMode): "light" | "dark" {
 /**
  * Subscribes to OS color scheme changes for 'system' mode.
  */
-export function listenToSystemTheme(onChange: (resolved: "light" | "dark") => void): () => void {
+export function listenToSystemTheme(
+  onChange: (resolved: "light" | "dark") => void,
+): () => void {
   if (typeof window === "undefined") return () => {};
-  
+
   const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
   const handler = () => {
     if (getSavedTheme() === "system") {

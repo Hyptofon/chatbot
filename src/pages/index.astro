@@ -1,34 +1,408 @@
 ---
 import "../styles/global.css";
-import ChatApp from "@/components/Chat/ChatApp";
+import "../styles/landing.css";
+import ChatLauncher from "../components/Chat/ChatLauncher";
+import BrandMark from "../components/BrandMark.astro";
+import KnowledgeArch from "../components/KnowledgeArch";
+import KnowledgeField from "../components/KnowledgeField";
+const topics = [
+  {
+    n: "01",
+    title: "Вступ і документи",
+    tag: "Вступникам",
+    question: "Які документи потрібні для вступу?",
+  },
+  {
+    n: "02",
+    title: "Освітні програми",
+    tag: "Студентам",
+    question: "Як дізнатися більше про освітні програми?",
+  },
+  {
+    n: "03",
+    title: "Інститути й факультети",
+    tag: "Про академію",
+    question: "Розкажи про інститути та факультети академії.",
+  },
+];
 ---
 
 <!doctype html>
 <html lang="uk" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AI Чат-бот</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1020" />
+    <meta
+      name="description"
+      content="Kafedra.AI — AI-помічник для знайомства з Острозькою академією. Запитуй про вступ, навчання та університетське життя."
+    />
+    <title>Kafedra.AI — знання починаються із запитання</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="manifest" href="/site.webmanifest" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
-    <script is:inline>
-      try {
-        var saved = localStorage.getItem("admin_theme");
-        var isDark = saved
-          ? saved === "dark" || (saved === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
-          : window.matchMedia("(prefers-color-scheme: dark)").matches;
-        document.documentElement.classList.remove("light", "dark");
-        document.documentElement.classList.add(isDark ? "dark" : "light");
-      } catch (e) {}
-    </script>
   </head>
-  <body class="m-0 p-0 bg-background text-foreground min-h-screen">
-    <ChatApp client:load />
+  <body class="landing">
+    <div class="reading-progress" aria-hidden="true"></div>
+    <a class="skip-link" href="#main">Перейти до вмісту</a>
+    <header class="site-header wrap">
+      <a href="/" class="wordmark" aria-label="Kafedra.AI — головна"
+        ><BrandMark /><span>Kafedra<span class="wordmark-ai">.AI</span></span
+        ></a
+      >
+      <nav class="desktop-nav" aria-label="Головна навігація">
+        <a href="#about">Про проєкт</a><a href="#possibilities">Можливості</a><a
+          href="#questions">Запитання</a
+        >
+      </nav>
+      <button class="nav-chat" data-open-chat
+        >Почати діалог <span aria-hidden="true">↗</span></button
+      >
+      <button
+        class="menu-toggle"
+        aria-label="Відкрити меню"
+        aria-expanded="false"
+        aria-controls="mobile-nav"><span></span><span></span></button
+      >
+      <nav
+        id="mobile-nav"
+        class="mobile-nav"
+        aria-label="Мобільна навігація"
+        hidden
+      >
+        <a href="#about">Про проєкт</a><a href="#possibilities">Можливості</a><a
+          href="#questions">Запитання</a
+        ><button data-open-chat>Почати діалог ↗</button>
+      </nav>
+    </header>
+    <main id="main">
+      <section class="hero wrap" aria-labelledby="hero-title">
+        <KnowledgeField />
+        <div class="hero-copy">
+          <p class="eyebrow">
+            <span class="tiny-square"></span> AI-ПОМІЧНИК ОСТРОЗЬКОЇ АКАДЕМІЇ
+          </p><h1 id="hero-title">
+            Твоя академія.<br />На відстані<br /><em>запитання.</em>
+          </h1><p class="hero-description">
+            Запитай про вступ, освітні програми чи життя в Острозькій академії.
+            Kafedra.AI знайде відповідь у матеріалах університету.
+          </p><div class="hero-actions">
+            <button class="button button-blue" data-open-chat
+              >Запитати Kafedra.AI <span aria-hidden="true">↗</span></button
+            ><a class="text-link" href="#possibilities"
+              >Що я можу запитати? <span aria-hidden="true">↓</span></a
+            >
+          </div>
+        </div>
+        <div class="hero-art">
+          <KnowledgeArch />
+        </div>
+        <div class="hero-bottom">
+          <span>KAFEDRA.AI <span class="muted">/</span> ОСТРОГ, УКРАЇНА</span><a
+            href="#about">Про проєкт <span aria-hidden="true">↓</span></a
+          >
+        </div>
+      </section>
+      <section id="about" class="about-section">
+        <div class="wrap about-grid">
+          <p class="section-label">
+            <span>01 / ІДЕЯ</span><span class="label-line"></span>
+          </p><div>
+            <h2>
+              Про академію<br /><em>своїми словами.</em>
+            </h2><div class="about-bottom">
+              <p>
+                «На кого вчитися, якщо люблю математику?» — це вже хороший
+                запит. Не обов’язково знати назву спеціальності чи кафедри.
+                Опиши, що тобі цікаво, а потім уточни деталі в чаті.
+              </p><button
+                class="about-symbol"
+                aria-label="Запитати про математику"
+                data-open-chat
+                data-question="На кого вчитися, якщо люблю математику?"
+                >↗</button
+              >
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="possibilities" class="possibilities wrap">
+        <div class="section-heading">
+          <p class="section-label">02 / ТВОЇ МОЖЛИВОСТІ</p><div>
+            <h2>З чого <em>почати?</em></h2><p>
+              Обери тему й відредагуй<br />запитання перед надсиланням.
+            </p>
+          </div>
+        </div>
+        <div class="topic-grid">
+          {
+            topics.map((topic) => (
+              <button
+                class="topic-card"
+                data-open-chat
+                data-question={topic.question}
+              >
+                <span class="topic-top">
+                  {topic.n} / {topic.tag}
+                </span>
+                <>
+                  <div class="topic-illustration" aria-hidden="true">
+                    <svg viewBox="0 0 240 180">
+                      <g stroke-opacity=".35" stroke-dasharray="2 5">
+                        <circle cx="120" cy="90" r="82" />
+                        <path d="M6 90H234M120 0v180" />
+                      </g>
+                      {Array.from({ length: 6 }, (_, i) => (
+                        <g
+                          class="plate"
+                          style={`--layer:${5 - i}`}
+                          transform={`translate(${(5 - i) * 4} ${i * 3})`}
+                        >
+                          <path
+                            pathLength="1"
+                            fill={i === 5 ? "#173471" : "#101f43"}
+                            stroke={i === 5 ? "#91eeff" : "#467ee1"}
+                            fill-rule="evenodd"
+                            d={
+                              topic.n === "01"
+                                ? "M49 142V73a60 60 0 0 1 120 0v69h-26V73a34 34 0 0 0-68 0v69ZM28 142h158"
+                                : topic.n === "02"
+                                  ? "M24 51l86-39 86 39-86 40ZM24 79l86 39 86-39M24 107l86 39 86-39M110 12v79M67 32l85 40"
+                                  : "M24 143h172v-9H24ZM32 62l78-45 78 45ZM55 55h110L110 26ZM40 66h140v8H40ZM46 74h13v60H46Zm38 0h13v60H84Zm38 0h13v60h-13Zm38 0h13v60h-13Z"
+                            }
+                          />
+                        </g>
+                      ))}
+                    </svg>
+                  </div>
+                  <h3>{topic.title}</h3>
+                </>
+                <p>«{topic.question}»</p>
+                <span class="topic-cta">
+                  Відкрити в чаті <span aria-hidden="true">↗</span>
+                </span>
+              </button>
+            ))
+          }
+        </div>
+      </section>
+      <section
+        class="conversation-section"
+        aria-labelledby="conversation-title"
+      >
+        <div class="wrap conversation-grid">
+          <div>
+            <p class="section-label">03 / БЕЗ ЗАЙВИХ КРОКІВ</p><h2
+              id="conversation-title"
+            >
+              Просто запитай.<br /><em>Далі — діалог.</em>
+            </h2><p>
+              Своїми словами. Українською чи англійською.<br />Помічник знайде
+              відповідь у базі знань академії<br class="desktop-break" /> і допоможе
+              розібратися в деталях.
+            </p><button class="text-link" data-open-chat
+              >Спробувати зараз <span aria-hidden="true">↗</span></button
+            >
+          </div><div class="conversation-preview">
+            <div class="preview-top">
+              <span class="preview-brand"><BrandMark /> Kafedra.AI</span><span
+                >ПРИКЛАД ДІАЛОГУ</span
+              >
+            </div><div class="preview-message preview-user">
+              Як порівняти дві освітні програми?
+            </div><div class="preview-answer">
+              <span class="preview-avatar">K.</span><p>
+                Подивись, які предмети обов’язкові, де проходить практика й ким
+                можна працювати після випуску. Які дві програми тебе цікавлять?
+              </p>
+            </div><form class="preview-input">
+              <input
+                maxlength="500"
+                aria-label="Твоє запитання"
+                placeholder="Напиши своє запитання…"
+              />
+              <button
+                class="preview-send"
+                aria-label="Перенести запитання в чат">↗</button
+              >
+            </form>
+          </div>
+        </div>
+      </section>
+      <section id="questions" class="faq-section wrap">
+        <div>
+          <p class="section-label">04 / ДО РЕЧІ</p><h2>
+            Часті<br /><em>запитання.</em>
+          </h2>
+        </div><div class="faq-list">
+          <details>
+            <summary
+              >Що таке Kafedra.AI?<span aria-hidden="true">+</span></summary
+            ><p>
+              Це AI-помічник, який шукає відповіді у базі знань Острозької
+              академії. Він допомагає вступникам і студентам орієнтуватися в
+              інформації про університет.
+            </p>
+          </details><details>
+            <summary
+              >Про що можна запитати?<span aria-hidden="true">+</span></summary
+            ><p>
+              Про вступ, документи, освітні програми, підрозділи та навчання.
+              Якщо інформації у базі знань немає, уточни запитання або звернися
+              до відповідного підрозділу академії.
+            </p>
+          </details><details>
+            <summary
+              >Чи потрібно реєструватися?<span aria-hidden="true">+</span
+              ></summary
+            ><p>
+              Ні. Відкрий чат і напиши своє запитання. Вхід призначений для
+              адміністраторів, які керують базою знань.
+            </p>
+          </details><details>
+            <summary
+              >Чи завжди відповіді точні?<span aria-hidden="true">+</span
+              ></summary
+            ><p>
+              Штучний інтелект може помилятися, а інформація — оновлюватися.
+              Важливі дати, вступні вимоги та рішення перевіряй у відповідному
+              підрозділі або на офіційному сайті академії.
+            </p>
+          </details>
+        </div>
+      </section>
+      <section class="final-cta wrap">
+        <div class="cta-top">
+          <p class="eyebrow">
+            <span class="tiny-square"></span> ЧАТ БЕЗ РЕЄСТРАЦІЇ
+          </p><span aria-hidden="true">( ? )</span>
+        </div><div class="cta-bottom">
+          <h2>Є запитання?<br /><em>Є Kafedra.AI.</em></h2><button
+            class="round-cta"
+            data-open-chat
+            aria-label="Відкрити чат Kafedra.AI"
+            ><span aria-hidden="true">↗</span></button
+          >
+        </div>
+      </section>
+    </main>
+    <footer class="site-footer wrap">
+      <a href="/" class="wordmark"
+        ><BrandMark /><span>Kafedra<span class="wordmark-ai">.AI</span></span
+        ></a
+      ><p>Острозька академія<br />Острог, Україна</p><div>
+        <a
+          href="https://website-ao.vercel.app/"
+          target="_blank"
+          rel="noopener noreferrer">Сайт інституту ↗</a
+        ><a href="/chat">Відкрити повний чат ↗</a>
+      </div><span class="footer-year"
+        >© {new Date().getFullYear()} Kafedra.AI</span
+      >
+    </footer>
+    <ChatLauncher client:load />
+    <script>
+      const toggle = document.querySelector<HTMLButtonElement>(".menu-toggle");
+      const menu = document.querySelector<HTMLElement>("#mobile-nav");
+      function closeMenu() {
+        if (!toggle || !menu) return;
+        menu.hidden = true;
+        toggle.setAttribute("aria-expanded", "false");
+      }
+      toggle?.addEventListener("click", () => {
+        if (!menu) return;
+        menu.hidden = !menu.hidden;
+        toggle.setAttribute("aria-expanded", String(!menu.hidden));
+      });
+      menu?.addEventListener("click", (event) => {
+        if ((event.target as HTMLElement).closest("a,button")) closeMenu();
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") closeMenu();
+      });
+      const observer = new IntersectionObserver(
+        (entries) =>
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              entry.target.classList.add("is-visible");
+              observer.unobserve(entry.target);
+            }
+          }),
+        { threshold: 0.12 },
+      );
+      document
+        .querySelectorAll(
+          ".section-heading,.topic-card,.about-grid,.conversation-grid,.faq-section,.final-cta",
+        )
+        .forEach((el) => {
+          el.classList.add("reveal");
+          observer.observe(el);
+        });
+      const art = document.querySelector<HTMLElement>(".hero-art");
+      const atmosphere =
+        document.querySelector<HTMLElement>(".knowledge-field");
+      if (atmosphere) {
+        let inView = true;
+        const syncAtmosphere = () =>
+          atmosphere.classList.toggle("is-paused", !inView || document.hidden);
+        new IntersectionObserver((entries) => {
+          inView = entries[0].isIntersecting;
+          syncAtmosphere();
+        }).observe(atmosphere);
+        document.addEventListener("visibilitychange", syncAtmosphere);
+      }
+      // CSS handles the animation; pause it outside the viewport to avoid idle work.
+      if (art)
+        new IntersectionObserver((entries) => {
+          art.classList.toggle("art-paused", !entries[0].isIntersecting);
+        }).observe(art);
+      const motionAllowed = window.matchMedia(
+        "(prefers-reduced-motion: no-preference)",
+      ).matches;
+      if (motionAllowed) {
+        const progress =
+          document.querySelector<HTMLElement>(".reading-progress");
+        let scheduled = false;
+        window.addEventListener(
+          "scroll",
+          () => {
+            if (scheduled) return;
+            scheduled = true;
+            requestAnimationFrame(() => {
+              const distance =
+                document.documentElement.scrollHeight - innerHeight;
+              progress?.style.setProperty(
+                "--progress",
+                String(distance > 0 ? scrollY / distance : 0),
+              );
+              scheduled = false;
+            });
+          },
+          { passive: true },
+        );
+      }
+
+      if (
+        art &&
+        window.matchMedia(
+          "(pointer:fine) and (prefers-reduced-motion: no-preference)",
+        ).matches
+      ) {
+        art.addEventListener("pointermove", (event) => {
+          const box = art.getBoundingClientRect();
+          art.style.setProperty(
+            "--rotate-y",
+            `${((event.clientX - box.left) / box.width - 0.5) * 10}deg`,
+          );
+          art.style.setProperty(
+            "--rotate-x",
+            `${-((event.clientY - box.top) / box.height - 0.5) * 8}deg`,
+          );
+        });
+        art.addEventListener("pointerleave", () => {
+          art.style.setProperty("--rotate-x", "0deg");
+          art.style.setProperty("--rotate-y", "0deg");
+        });
+      }
+    </script>
   </body>
 </html>

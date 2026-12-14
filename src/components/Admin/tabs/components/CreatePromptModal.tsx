@@ -1,4 +1,10 @@
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Loader2, MessageSquareDashed, Plus } from "lucide-react";
 import type { PromptVariant } from "../../api";
 
@@ -18,7 +24,7 @@ export function CreatePromptModal({
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <button className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 px-4 py-2.5 text-sm font-medium text-white shadow-[0_4px_12px_rgba(37,99,235,0.2)] transition-all hover:bg-gradient-to-br hover:from-blue-500 hover:to-blue-400 hover:scale-[1.02] active:scale-95">
+        <button className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[var(--action)] px-4 py-2.5 text-sm font-medium text-white shadow-[0_4px_12px_rgba(37,99,235,0.2)] transition-all hover:bg-gradient-to-br hover:from-blue-500 hover:to-blue-400 hover:scale-[1.02] active:scale-95">
           <Plus size={16} /> <span>Створити</span>
         </button>
       </DialogTrigger>
@@ -37,7 +43,9 @@ export function CreatePromptModal({
               </label>
               <input
                 value={newPrompt.name || ""}
-                onChange={(e) => onPromptChange({ ...newPrompt, name: e.target.value })}
+                onChange={(e) =>
+                  onPromptChange({ ...newPrompt, name: e.target.value })
+                }
                 placeholder="e.g. friendly_bot_v2"
                 className="rounded-xl border border-input bg-background px-4 py-2.5 text-sm font-medium text-foreground placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none transition-all shadow-sm"
               />
@@ -48,7 +56,9 @@ export function CreatePromptModal({
               </label>
               <select
                 value={newPrompt.language || "uk"}
-                onChange={(e) => onPromptChange({ ...newPrompt, language: e.target.value })}
+                onChange={(e) =>
+                  onPromptChange({ ...newPrompt, language: e.target.value })
+                }
                 className="rounded-xl border border-input bg-background px-4 py-2.5 text-sm font-medium text-foreground focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none transition-all appearance-none cursor-pointer shadow-sm"
               >
                 <option value="uk">🇺🇦 Українська</option>
@@ -62,7 +72,9 @@ export function CreatePromptModal({
             </label>
             <textarea
               value={newPrompt.prompt_text || ""}
-              onChange={(e) => onPromptChange({ ...newPrompt, prompt_text: e.target.value })}
+              onChange={(e) =>
+                onPromptChange({ ...newPrompt, prompt_text: e.target.value })
+              }
               className="min-h-[160px] resize-y rounded-xl border border-input bg-background px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none transition-all leading-relaxed shadow-sm"
               placeholder="Напишіть детальну інструкцію для штучного інтелекту..."
             />
@@ -72,7 +84,11 @@ export function CreatePromptModal({
             disabled={isCreating || !newPrompt.name || !newPrompt.prompt_text}
             className="mt-2 inline-flex w-full cursor-pointer justify-center items-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-sm transition-all hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {isCreating ? <Loader2 className="animate-spin" size={18} /> : "Зберегти промпт"}
+            {isCreating ? (
+              <Loader2 className="animate-spin" size={18} />
+            ) : (
+              "Зберегти промпт"
+            )}
           </button>
         </div>
       </DialogContent>

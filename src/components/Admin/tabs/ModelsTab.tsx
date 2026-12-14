@@ -1,3 +1,4 @@
+import { LoadError } from "../ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -25,7 +26,11 @@ import {
   loadModelUserPreferences,
   saveModelUserPreferences,
 } from "@/types/openrouter";
-import { fetchAdminModels, probeAdminModel, saveAdminModelSelection } from "../api";
+import {
+  fetchAdminModels,
+  probeAdminModel,
+  saveAdminModelSelection,
+} from "../api";
 import { AnimatedSection, Badge, GlassCard, TabLoader } from "../ui";
 
 const PAGE_SIZE = 25;
@@ -51,9 +56,14 @@ export function ModelsTab() {
   const [sortBy, setSortBy] = useState<SortKey>("name");
   const [page, setPage] = useState(0);
 
-  const [favorites, setFavorites] = useState<string[]>(() => loadModelUserPreferences().favorites);
-  const [detailModel, setDetailModel] = useState<OpenRouterModelInfo | null>(null);
-  const [paidConfirmModel, setPaidConfirmModel] = useState<OpenRouterModelInfo | null>(null);
+  const [favorites, setFavorites] = useState<string[]>(
+    () => loadModelUserPreferences().favorites,
+  );
+  const [detailModel, setDetailModel] = useState<OpenRouterModelInfo | null>(
+    null,
+  );
+  const [paidConfirmModel, setPaidConfirmModel] =
+    useState<OpenRouterModelInfo | null>(null);
 
   const loadCatalog = useCallback(async (forceRefresh = false) => {
     try {
@@ -64,7 +74,11 @@ export function ModelsTab() {
         toast.success(`Каталог оновлено (${res.models.length} моделей)`);
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося завантажити каталог моделей");
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Не вдалося завантажити каталог моделей",
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -77,7 +91,9 @@ export function ModelsTab() {
 
   const toggleFavorite = (modelId: string) => {
     setFavorites((prev) => {
-      const next = prev.includes(modelId) ? prev.filter((id) => id !== modelId) : [...prev, modelId];
+      const next = prev.includes(modelId)
+        ? prev.filter((id) => id !== modelId)
+        : [...prev, modelId];
       const prefs = loadModelUserPreferences();
       saveModelUserPreferences({ ...prefs, favorites: next });
       return next;
@@ -87,12 +103,16 @@ export function ModelsTab() {
   const applyModelUpdate = (updated: OpenRouterModelInfo) => {
     setData((prev) => {
       if (!prev) return prev;
-      const models = prev.models.map((m) => (m.id === updated.id ? updated : m));
+      const models = prev.models.map((m) =>
+        m.id === updated.id ? updated : m,
+      );
       return {
         ...prev,
         models,
-        active_model: prev.active_model?.id === updated.id ? updated : prev.active_model,
-        vision_model: prev.vision_model?.id === updated.id ? updated : prev.vision_model,
+        active_model:
+          prev.active_model?.id === updated.id ? updated : prev.active_model,
+        vision_model:
+          prev.vision_model?.id === updated.id ? updated : prev.vision_model,
       };
     });
     if (detailModel?.id === updated.id) {
@@ -110,14 +130,18 @@ export function ModelsTab() {
         const meta = getAvailabilityMeta(res.model.availability_state, "uk");
         if (meta.isOperational) {
           toast.success(
-            `${res.model.name}: ${meta.label}${res.model.latency_ms ? ` (${Math.round(res.model.latency_ms)} ms)` : ""}`
+            `${res.model.name}: ${meta.label}${res.model.latency_ms ? ` (${Math.round(res.model.latency_ms)} ms)` : ""}`,
           );
         } else {
-          toast.error(`${res.model.name}: ${meta.label}${res.model.last_error ? ` — ${res.model.last_error}` : ""}`);
+          toast.error(
+            `${res.model.name}: ${meta.label}${res.model.last_error ? ` — ${res.model.last_error}` : ""}`,
+          );
         }
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Помилка перевірки моделі");
+      toast.error(
+        err instanceof Error ? err.message : "Помилка перевірки моделі",
+      );
     } finally {
       setProbingId(null);
     }
@@ -134,7 +158,9 @@ export function ModelsTab() {
       setData(updated);
       toast.success(`Активну модель змінено на ${model.name}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося змінити модель");
+      toast.error(
+        err instanceof Error ? err.message : "Не вдалося змінити модель",
+      );
     } finally {
       setSavingId(null);
     }
@@ -150,14 +176,17 @@ export function ModelsTab() {
       setData(updated);
       toast.success("Увімкнено автоматичний вибір безкоштовної моделі");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Помилка збереження режиму");
+      toast.error(
+        err instanceof Error ? err.message : "Помилка збереження режиму",
+      );
     } finally {
       setSavingId(null);
     }
   };
 
   const models = data?.models ?? [];
-  const resolvedActiveId = data?.resolved_active_model_id || data?.active_model_id || "";
+  const resolvedActiveId =
+    data?.resolved_active_model_id || data?.active_model_id || "";
 
   const providers = useMemo(() => {
     const set = new Set<string>();
@@ -168,8 +197,14 @@ export function ModelsTab() {
     return Array.from(set).sort();
   }, [models]);
 
-  const visionCount = useMemo(() => models.filter((m) => m.supports_vision).length, [models]);
-  const freeCount = useMemo(() => models.filter((m) => m.is_free).length, [models]);
+  const visionCount = useMemo(
+    () => models.filter((m) => m.supports_vision).length,
+    [models],
+  );
+  const freeCount = useMemo(
+    () => models.filter((m) => m.is_free).length,
+    [models],
+  );
 
   const filteredModels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -177,15 +212,22 @@ export function ModelsTab() {
     const favSet = new Set(favorites);
 
     const list = models.filter((m) => {
-      if (q && !m.name.toLowerCase().includes(q) && !m.id.toLowerCase().includes(q)) return false;
-      if (tierFilter === "free" && !(m.is_free && m.pricing_tier === "FREE")) return false;
+      if (
+        q &&
+        !m.name.toLowerCase().includes(q) &&
+        !m.id.toLowerCase().includes(q)
+      )
+        return false;
+      if (tierFilter === "free" && !(m.is_free && m.pricing_tier === "FREE"))
+        return false;
       if (tierFilter === "paid" && m.pricing_tier !== "PAID") return false;
       if (tierFilter === "favorites" && !favSet.has(m.id)) return false;
       if (visionOnly && !m.supports_vision) return false;
 
       const meta = getAvailabilityMeta(m.availability_state, "uk");
       if (statusFilter === "active_only" && !meta.isOperational) return false;
-      if (statusFilter === "unavailable_only" && meta.isOperational) return false;
+      if (statusFilter === "unavailable_only" && meta.isOperational)
+        return false;
 
       const prov = m.provider ?? (m.id.includes("/") ? m.id.split("/")[0] : "");
       if (providerFilter !== "all" && prov !== providerFilter) return false;
@@ -214,26 +256,49 @@ export function ModelsTab() {
           return a.name.localeCompare(b.name);
       }
     });
-  }, [models, searchQuery, tierFilter, statusFilter, visionOnly, providerFilter, minContext, maxInputPrice, sortBy, favorites]);
+  }, [
+    models,
+    searchQuery,
+    tierFilter,
+    statusFilter,
+    visionOnly,
+    providerFilter,
+    minContext,
+    maxInputPrice,
+    sortBy,
+    favorites,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredModels.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages - 1);
-  const pageModels = filteredModels.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+  const pageModels = filteredModels.slice(
+    safePage * PAGE_SIZE,
+    (safePage + 1) * PAGE_SIZE,
+  );
 
   if (loading) return <TabLoader />;
+  if (!data) return <LoadError retry={() => loadCatalog()} />;
 
-  const activeMeta = getAvailabilityMeta(data?.active_model?.availability_state, "uk");
+  const activeMeta = getAvailabilityMeta(
+    data?.active_model?.availability_state,
+    "uk",
+  );
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <AnimatedSection i={0} className="flex flex-wrap items-center justify-between gap-4">
+      <AnimatedSection
+        i={0}
+        className="flex flex-wrap items-center justify-between gap-4"
+      >
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-foreground">Моделі OpenRouter</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-foreground">
+            Моделі OpenRouter
+          </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Вибір будь-якої моделі з OpenRouter, перевірка активності та підтримки Vision ·{" "}
-            {data?.source === "api" ? "Live каталог" : "Резервний список"} ({models.length} всього · {freeCount} безкоштовних ·{" "}
-            {visionCount} з Vision)
+            {data.source === "api" ? "Каталог OpenRouter" : "Резервний список"}{" "}
+            · Усього моделей — {models.length}, безплатних — {freeCount}, з
+            підтримкою зображень — {visionCount}
           </p>
         </div>
 
@@ -246,11 +311,11 @@ export function ModelsTab() {
               "inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition cursor-pointer",
               data?.selection_mode === "auto_free"
                 ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-card text-foreground hover:bg-muted"
+                : "border-border bg-card text-foreground hover:bg-muted",
             )}
           >
             <Sparkles size={14} />
-            Авто — Безкоштовна
+            Автовибір безплатної моделі
           </button>
 
           <button
@@ -274,7 +339,9 @@ export function ModelsTab() {
                 <div className="truncate text-sm font-semibold text-foreground">
                   {data?.active_model?.name ?? resolvedActiveId ?? "Не вибрано"}
                 </div>
-                <div className="truncate font-mono text-xs text-muted-foreground">{resolvedActiveId}</div>
+                <div className="truncate font-mono text-xs text-muted-foreground">
+                  {resolvedActiveId}
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge color={activeMeta.tone}>{activeMeta.label}</Badge>
@@ -298,8 +365,15 @@ export function ModelsTab() {
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
               <span>
-                Режим: <strong className="text-foreground">{data?.selection_mode === "auto_free" ? "Авто (Free)" : "Явно обрана"}</strong>
-                {data?.active_model?.latency_ms ? ` · ${Math.round(data.active_model.latency_ms)} ms` : ""}
+                Режим:{" "}
+                <strong className="text-foreground">
+                  {data?.selection_mode === "auto_free"
+                    ? "Автоматично"
+                    : "Вибрано вручну"}
+                </strong>
+                {data?.active_model?.latency_ms
+                  ? ` · ${Math.round(data.active_model.latency_ms)} ms`
+                  : ""}
               </span>
               {resolvedActiveId && (
                 <button
@@ -308,8 +382,15 @@ export function ModelsTab() {
                   disabled={probingId === resolvedActiveId}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted transition cursor-pointer"
                 >
-                  <Activity size={13} className={probingId === resolvedActiveId ? "animate-pulse" : ""} />
-                  {probingId === resolvedActiveId ? "Перевірка..." : "Перевірити активність"}
+                  <Activity
+                    size={13}
+                    className={
+                      probingId === resolvedActiveId ? "animate-pulse" : ""
+                    }
+                  />
+                  {probingId === resolvedActiveId
+                    ? "Перевірка..."
+                    : "Перевірити активність"}
                 </button>
               )}
             </div>
@@ -321,7 +402,10 @@ export function ModelsTab() {
       <AnimatedSection i={1}>
         <div className="grid grid-cols-1 gap-2 rounded-2xl border border-border bg-card p-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
           <div className="relative xl:col-span-2">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Search
+              size={14}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+            />
             <input
               type="text"
               value={searchQuery}
@@ -399,8 +483,8 @@ export function ModelsTab() {
               className={cn(
                 "flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition cursor-pointer",
                 visionOnly
-                  ? "border-purple-500/60 bg-purple-500/15 text-purple-400"
-                  : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  ? "border-purple-500/60 bg-purple-500/15 text-primary"
+                  : "border-border bg-background text-muted-foreground hover:text-foreground",
               )}
             >
               <Eye size={14} />
@@ -440,7 +524,7 @@ export function ModelsTab() {
                 "rounded-lg border px-2.5 py-1 transition cursor-pointer",
                 minContext === val
                   ? "border-primary/50 bg-primary/10 text-primary font-medium"
-                  : "border-border bg-card hover:text-foreground"
+                  : "border-border bg-card hover:text-foreground",
               )}
             >
               {val === 0 ? "Будь-який" : `≥ ${val / 1000}K`}
@@ -456,12 +540,26 @@ export function ModelsTab() {
       {paidConfirmModel && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs">
           <div className="flex items-start gap-2.5">
-            <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-400" />
+            <AlertTriangle
+              size={16}
+              className="mt-0.5 shrink-0 text-amber-400"
+            />
             <div>
-              <div className="font-semibold text-foreground">Платна модель: {paidConfirmModel.name}</div>
+              <div className="font-semibold text-foreground">
+                Платна модель: {paidConfirmModel.name}
+              </div>
               <div className="mt-0.5 text-muted-foreground">
-                Вхід: {formatPricePerMillion(paidConfirmModel.pricing.prompt, paidConfirmModel.pricing_tier)} · Вихід:{" "}
-                {formatPricePerMillion(paidConfirmModel.pricing.completion, paidConfirmModel.pricing_tier)} — списуватиме баланс OpenRouter.
+                Вхід:{" "}
+                {formatPricePerMillion(
+                  paidConfirmModel.pricing.prompt,
+                  paidConfirmModel.pricing_tier,
+                )}{" "}
+                · Вихід:{" "}
+                {formatPricePerMillion(
+                  paidConfirmModel.pricing.completion,
+                  paidConfirmModel.pricing_tier,
+                )}{" "}
+                — списуватиме баланс OpenRouter.
               </div>
             </div>
           </div>
@@ -502,7 +600,10 @@ export function ModelsTab() {
           <tbody>
             {pageModels.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">
+                <td
+                  colSpan={5}
+                  className="px-4 py-10 text-center text-muted-foreground"
+                >
                   Моделей за вибраними фільтрами не знайдено.
                 </td>
               </tr>
@@ -510,7 +611,10 @@ export function ModelsTab() {
               pageModels.map((model) => {
                 const isActive = model.id === resolvedActiveId;
                 const isFav = favorites.includes(model.id);
-                const avail = getAvailabilityMeta(model.availability_state, "uk");
+                const avail = getAvailabilityMeta(
+                  model.availability_state,
+                  "uk",
+                );
                 const selectable = isModelSelectable(model);
 
                 return (
@@ -519,36 +623,60 @@ export function ModelsTab() {
                     onClick={() => setDetailModel(model)}
                     className={cn(
                       "border-b border-border/70 transition hover:bg-muted/30 cursor-pointer",
-                      isActive && "bg-primary/8"
+                      isActive && "bg-primary/8",
                     )}
                   >
-                    <td className="px-4 py-3">
+                    <td data-label="Модель" className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-foreground">{model.name}</span>
+                        <span className="font-semibold text-foreground">
+                          {model.name}
+                        </span>
                         {isActive && <Badge color="blue">Активна</Badge>}
                       </div>
-                      <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{model.id}</div>
-                    </td>
-
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <div>{formatPricePerMillion(model.pricing.prompt, model.pricing_tier)}</div>
-                      <div className="text-[11px] text-muted-foreground">
-                        {formatPricePerMillion(model.pricing.completion, model.pricing_tier)}
+                      <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                        {model.id}
                       </div>
                     </td>
 
-                    <td className="whitespace-nowrap px-4 py-3 font-medium">
+                    <td
+                      data-label="Вхід / вихід"
+                      className="whitespace-nowrap px-4 py-3"
+                    >
+                      <div>
+                        {formatPricePerMillion(
+                          model.pricing.prompt,
+                          model.pricing_tier,
+                        )}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {formatPricePerMillion(
+                          model.pricing.completion,
+                          model.pricing_tier,
+                        )}
+                      </div>
+                    </td>
+
+                    <td
+                      data-label="Контекст"
+                      className="whitespace-nowrap px-4 py-3 font-medium"
+                    >
                       {formatContextLength(model.context_length)}
                     </td>
 
-                    <td className="px-4 py-3">
+                    <td data-label="Статус" className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Badge color={avail.tone}>
                           {avail.label}
-                          {model.latency_ms ? ` · ${Math.round(model.latency_ms)}ms` : ""}
+                          {model.latency_ms
+                            ? ` · ${Math.round(model.latency_ms)}ms`
+                            : ""}
                         </Badge>
                         <Badge color={model.is_free ? "green" : "gray"}>
-                          {model.pricing_tier === "FREE" ? "Free" : model.pricing_tier === "PAID" ? "Paid" : "Unknown"}
+                          {model.pricing_tier === "FREE"
+                            ? "Free"
+                            : model.pricing_tier === "PAID"
+                              ? "Paid"
+                              : "Unknown"}
                         </Badge>
                         {model.supports_vision ? (
                           <Badge color="purple">
@@ -561,6 +689,7 @@ export function ModelsTab() {
                     </td>
 
                     <td
+                      data-label="Дії"
                       className="whitespace-nowrap px-4 py-3 text-right"
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -568,13 +697,20 @@ export function ModelsTab() {
                         <button
                           type="button"
                           onClick={() => toggleFavorite(model.id)}
-                          title={isFav ? "Прибрати з обраних" : "Додати до обраних"}
+                          title={
+                            isFav ? "Прибрати з обраних" : "Додати до обраних"
+                          }
                           className={cn(
                             "rounded-lg p-1.5 transition cursor-pointer",
-                            isFav ? "text-amber-400" : "text-muted-foreground hover:text-foreground"
+                            isFav
+                              ? "text-amber-400"
+                              : "text-muted-foreground hover:text-foreground",
                           )}
                         >
-                          <Star size={14} fill={isFav ? "currentColor" : "none"} />
+                          <Star
+                            size={14}
+                            fill={isFav ? "currentColor" : "none"}
+                          />
                         </button>
 
                         <button
@@ -601,7 +737,7 @@ export function ModelsTab() {
                             "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
                             isActive
                               ? "bg-primary text-primary-foreground"
-                              : "border border-border bg-background text-foreground hover:bg-muted"
+                              : "border border-border bg-background text-foreground hover:bg-muted",
                           )}
                         >
                           {isActive && <CheckCircle2 size={12} />}
@@ -654,8 +790,12 @@ export function ModelsTab() {
           <div className="space-y-3 text-xs">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h3 className="text-base font-semibold text-foreground">{detailModel.name}</h3>
-                <div className="mt-0.5 font-mono text-muted-foreground">{detailModel.id}</div>
+                <h3 className="text-base font-semibold text-foreground">
+                  {detailModel.name}
+                </h3>
+                <div className="mt-0.5 font-mono text-muted-foreground">
+                  {detailModel.id}
+                </div>
               </div>
               <button
                 type="button"
@@ -667,20 +807,31 @@ export function ModelsTab() {
             </div>
 
             {detailModel.description && (
-              <p className="leading-relaxed text-muted-foreground">{detailModel.description}</p>
+              <p className="leading-relaxed text-muted-foreground">
+                {detailModel.description}
+              </p>
             )}
 
             <div className="flex flex-wrap gap-3 text-muted-foreground">
-              <span>Контекст: {detailModel.context_length.toLocaleString()} токенів</span>
+              <span>
+                Контекст: {detailModel.context_length.toLocaleString()} токенів
+              </span>
               {detailModel.max_completion_tokens ? (
-                <span>Макс. вихід: {detailModel.max_completion_tokens.toLocaleString()}</span>
+                <span>
+                  Макс. вихід:{" "}
+                  {detailModel.max_completion_tokens.toLocaleString()}
+                </span>
               ) : null}
               <span>
-                Модальності: {(detailModel.input_modalities ?? ["text"]).join("+")} →{" "}
+                Модальності:{" "}
+                {(detailModel.input_modalities ?? ["text"]).join("+")} →{" "}
                 {(detailModel.output_modalities ?? ["text"]).join("+")}
               </span>
               {detailModel.created ? (
-                <span>Випуск: {new Date(detailModel.created * 1000).toLocaleDateString()}</span>
+                <span>
+                  Випуск:{" "}
+                  {new Date(detailModel.created * 1000).toLocaleDateString()}
+                </span>
               ) : null}
             </div>
 
@@ -702,4 +853,3 @@ export function ModelsTab() {
     </div>
   );
 }
-

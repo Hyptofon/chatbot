@@ -1,31 +1,50 @@
 import { useState, useCallback, useEffect } from "react";
 import { toast } from "sonner";
 import {
-  fetchDocuments, uploadDocument, deleteDocument, renameDocument,
-  reindexDocument, reindexAll, getToken, type DocumentRecord
+  fetchDocuments,
+  deleteDocument,
+  renameDocument,
+  reindexDocument,
+  reindexAll,
+  getToken,
+  type DocumentRecord,
 } from "../../api";
 import { API_BASE, ADMIN_BASE } from "../../services/client";
 
 export function useDocuments() {
   const [docs, setDocs] = useState<DocumentRecord[]>([]);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState<{ progress: number; step: string } | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{
+    progress: number;
+    step: string;
+  } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [reindexingAll, setReindexingAll] = useState(false);
   const [reindexingIds, setReindexingIds] = useState<Set<string>>(new Set());
-  const [deleteTarget, setDeleteTarget] = useState<{id: string, name: string} | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
 
   const load = useCallback(async () => {
+    setFailed(false);
     setLoading(true);
-    try { setDocs(await fetchDocuments()); }
-    catch { toast.error("Не вдалось завантажити документи"); }
-    finally { setLoading(false); }
+    try {
+      setDocs((await fetchDocuments()) ?? []);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const doUpload = async (file: File) => {
     setUploading(true);
@@ -41,11 +60,11 @@ export function useDocuments() {
 
       const uploadRes = await fetch(
         `${API_BASE}${ADMIN_BASE}/documents/upload`,
-        { method: "POST", headers: h, body: fd }
+        { method: "POST", headers: h, body: fd },
       );
-      if (!uploadRes.ok) throw new Error(await uploadRes.text());
+      if (!uploadRes.ok) throw new Error("Не вдалося завантажити документ");
 
-      const { job_id } = await uploadRes.json() as { job_id: string };
+      const { job_id } = (await uploadRes.json()) as { job_id: string };
 
       const startedAt = Date.now();
       await new Promise<void>((resolve, reject) => {
@@ -57,12 +76,20 @@ export function useDocuments() {
           try {
             const jobRes = await fetch(
               `${API_BASE}${ADMIN_BASE}/documents/jobs/${job_id}`,
-              { headers: h }
+              { headers: h },
             );
             if (!jobRes.ok) throw new Error("Failed to check status");
-            const job = await jobRes.json() as { status: string; error: string; progress: number; current_step: string };
+            const job = (await jobRes.json()) as {
+              status: string;
+              error: string;
+              progress: number;
+              current_step: string;
+            };
 
-            setUploadProgress({ progress: job.progress, step: job.current_step || "Обробляємо..." });
+            setUploadProgress({
+              progress: job.progress,
+              step: job.current_step || "Обробляємо...",
+            });
 
             if (job.status === "completed") {
               resolve();
@@ -111,7 +138,7 @@ export function useDocuments() {
     setDeleteLoading(true);
     try {
       await deleteDocument(deleteTarget.id);
-      setDocs(prev => prev.filter(d => d.id !== deleteTarget.id));
+      setDocs((prev) => prev.filter((d) => d.id !== deleteTarget.id));
       toast.success(`${deleteTarget.name} видалено`);
       setDeleteOpen(false);
       setTimeout(() => load(), 300);
@@ -122,11 +149,17 @@ export function useDocuments() {
     }
   };
 
-  const handleRename = async (id: string, currentName: string, newName?: string) => {
+  const handleRename = async (
+    id: string,
+    currentName: string,
+    newName?: string,
+  ) => {
     if (!newName || newName === currentName) return;
     try {
       await renameDocument(id, newName);
-      setDocs(prev => prev.map(d => d.id === id ? { ...d, filename: newName } : d));
+      setDocs((prev) =>
+        prev.map((d) => (d.id === id ? { ...d, filename: newName } : d)),
+      );
       toast.success("Документ перейменовано");
     } catch {
       toast.error("Помилка при перейменуванні");
@@ -134,7 +167,7 @@ export function useDocuments() {
   };
 
   const handleReindex = async (docId: string) => {
-    setReindexingIds(prev => new Set([...prev, docId]));
+    setReindexingIds((prev) => new Set([...prev, docId]));
     try {
       await reindexDocument(docId);
       toast.success("Реіндексацію розпочато. Це може зайняти кілька хвилин.");
@@ -143,7 +176,7 @@ export function useDocuments() {
       toast.error(err?.message || "Помилка реіндексації");
     } finally {
       setTimeout(() => {
-        setReindexingIds(prev => {
+        setReindexingIds((prev) => {
           const next = new Set(prev);
           next.delete(docId);
           return next;
@@ -157,7 +190,9 @@ export function useDocuments() {
     setReindexingAll(true);
     try {
       const result = await reindexAll();
-      toast.success(`Реіндексацію всіх ${result.count} документів розпочато. Це займе кілька хвилин.`);
+      toast.success(
+        `Реіндексацію всіх ${result.count} документів розпочато. Це займе кілька хвилин.`,
+      );
     } catch (err: any) {
       toast.error(err?.message || "Помилка при запуску реіндексації");
     } finally {
@@ -166,15 +201,19 @@ export function useDocuments() {
   };
 
   return {
-    docs, setDocs,
+    failed,
+    docs,
+    setDocs,
     loading,
     uploading,
     uploadProgress,
-    dragging, setDragging,
+    dragging,
+    setDragging,
     reindexingAll,
     reindexingIds,
     deleteTarget,
-    deleteOpen, setDeleteOpen,
+    deleteOpen,
+    setDeleteOpen,
     deleteLoading,
     handleUpload,
     handleDrop,
@@ -183,6 +222,6 @@ export function useDocuments() {
     handleRename,
     handleReindex,
     handleReindexAll,
-    load
+    load,
   };
 }

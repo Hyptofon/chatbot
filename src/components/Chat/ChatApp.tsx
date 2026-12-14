@@ -1,421 +1,497 @@
-"use client";
-import { useState, useCallback, useRef, useEffect } from "react";
-import { Bot, LogIn, Moon, RotateCcw, Sun } from "lucide-react";
-import type { Language, Source, SuggestedQuestion } from "./api";
-import { streamChat, fetchSuggestions } from "./api";
-import type { ChatMessage } from "./types";
-import { generateId } from "./types";
+import KnowledgeArch from "../KnowledgeArch";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Moon,
+  Plus,
+  Sun,
+  X,
+  RotateCcw,
+  ArrowRight,
+} from "lucide-react";
+import {
+  fetchSuggestions,
+  streamChat,
+  type Language,
+  type SuggestedQuestion,
+} from "./api";
+import { generateId, type ChatMessage } from "./types";
 import { MessageList } from "./MessageList";
 import { MessageInput } from "./MessageInput";
+import KnowledgeField from "../KnowledgeField";
 import "./chatbot.css";
 
-const STORAGE_KEY_LANG = "cb_language";
-const STORAGE_KEY_THEME = "admin_theme";
+const starters = {
+  uk: [
+    "Які документи потрібні для вступу?",
+    "Які освітні програми є в академії?",
+    "Розкажи про студентське життя.",
+  ],
+  en: [
+    "What documents do I need to apply?",
+    "What study programmes are available?",
+    "Tell me about student life.",
+  ],
+};
 
-interface RateLimitState {
-  blocked: boolean;
-  retryAfterSec: number;
-}
-
-const WELCOME_UA =
-  "Вітаю! Я AI-асистент. Поставте запитання — я знайду відповідь у базі знань.";
-const WELCOME_EN =
-  "Welcome! I'm the AI assistant. Ask a question and I'll find the answer in the knowledge base.";
-
-export default function ChatApp() {
+export default function ChatApp({
+  embedded = false,
+  initialQuestion = "",
+  requestId = 0,
+  onClose,
+}: {
+  embedded?: boolean;
+  initialQuestion?: string;
+  requestId?: number;
+  onClose?: () => void;
+}) {
   const [language, setLanguage] = useState<Language>(() => {
-    if (typeof window !== "undefined") {
-      const stored = localStorage.getItem(STORAGE_KEY_LANG);
-      if (stored === "uk" || stored === "en") return stored;
-      const browserLang = navigator.language.toLowerCase();
-      if (browserLang.startsWith("uk") || browserLang.startsWith("ru")) return "uk";
-      return "en";
+    try {
+      return localStorage.getItem("cb_language") === "en" ? "en" : "uk";
+    } catch {
+      return "uk";
     }
-    return "uk";
   });
-
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    if (typeof document !== "undefined") {
-      return document.documentElement.classList.contains("dark");
+  const [isDark, setIsDark] = useState(() => {
+    try {
+      const saved = localStorage.getItem("cb_theme");
+      return saved !== "light";
+    } catch {
+      return true;
     }
-    return true;
   });
-
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
-    if (typeof window !== "undefined") {
-      const stored = sessionStorage.getItem("cb_messages");
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed.map((m: any) => ({
-              ...m,
-              timestamp: new Date(m.timestamp),
-            }));
-          }
-        } catch {
-          // ignore corrupted storage
-        }
+    try {
+      const saved = JSON.parse(sessionStorage.getItem("cb_messages") || "[]");
+      if (Array.isArray(saved)) {
+        // Older versions saved an introductory assistant message. The new welcome is a view.
+        const start = saved[0]?.role === "assistant" ? 1 : 0;
+        return saved
+          .slice(start)
+          .filter(
+            (m: ChatMessage) =>
+              m &&
+              typeof m.content === "string" &&
+              ["user", "assistant"].includes(m.role),
+          )
+          .map((m: ChatMessage) => ({
+            ...m,
+            sources: undefined,
+            isStreaming: false,
+            timestamp: new Date(m.timestamp),
+          }));
       }
+    } catch {
+      /* A new conversation is safe when browser storage is unavailable. */
     }
-    return [
-      {
-        id: generateId(),
-        role: "assistant",
-        content: WELCOME_UA,
-        timestamp: new Date(),
-      },
-    ];
+    return [];
   });
-
-  const [inputValue, setInputValue] = useState("");
+  const [inputValue, setInputValue] = useState(() => {
+    try {
+      return initialQuestion || sessionStorage.getItem("cb_draft") || "";
+    } catch {
+      return initialQuestion;
+    }
+  });
+  useEffect(() => {
+    try {
+      if (inputValue) sessionStorage.setItem("cb_draft", inputValue);
+      else sessionStorage.removeItem("cb_draft");
+    } catch {
+      /* Storage is optional. */
+    }
+  }, [inputValue]);
   const [isLoading, setIsLoading] = useState(false);
-  const [rateLimit, setRateLimit] = useState<RateLimitState>({ blocked: false, retryAfterSec: 0 });
+  const [retryAfter, setRetryAfter] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<SuggestedQuestion[]>([]);
-
-  const sessionIdRef = useRef<string | null>(null);
-  const getSessionId = () => {
-    if (!sessionIdRef.current) {
-      if (typeof window !== "undefined") {
-        const stored = sessionStorage.getItem("cb_session_id");
-        if (stored) sessionIdRef.current = stored;
-        else {
-          sessionIdRef.current = generateId();
-          sessionStorage.setItem("cb_session_id", sessionIdRef.current);
-        }
-      } else {
-        sessionIdRef.current = generateId();
-      }
-    }
-    return sessionIdRef.current;
-  };
-
   const abortRef = useRef<AbortController | null>(null);
-  const rateLimitTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  // Sync welcome message when language changes before conversation starts
-  useEffect(() => {
-    setMessages((prev) => {
-      if (prev.length === 1 && prev[0].role === "assistant") {
-        const currentContent = prev[0].content;
-        const targetContent = language === "uk" ? WELCOME_UA : WELCOME_EN;
-        if ((currentContent === WELCOME_UA || currentContent === WELCOME_EN) && currentContent !== targetContent) {
-          return [{ ...prev[0], content: targetContent }];
-        }
-      }
-      return prev;
-    });
-  }, [language]);
+  const sessionRef = useRef<string>("");
+  const activeRequest = useRef("");
+  const uk = language === "uk";
 
   useEffect(() => {
-    if (messages.length > 0) {
-      sessionStorage.setItem("cb_messages", JSON.stringify(messages));
+    if (initialQuestion) setInputValue(initialQuestion);
+    // Avoid bringing up the mobile keyboard before the visitor has chosen to type.
+    if (window.matchMedia("(pointer:fine)").matches)
+      document.getElementById("cb-message-input")?.focus();
+  }, [initialQuestion, requestId]);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        "cb_messages",
+        JSON.stringify(messages, (key, value) =>
+          key === "sources" ? undefined : value,
+        ),
+      );
+    } catch {
+      /* Storage is optional. */
     }
   }, [messages]);
-
-  const switchLanguage = (lang: Language) => {
-    setLanguage(lang);
-    localStorage.setItem(STORAGE_KEY_LANG, lang);
-  };
-
-  const toggleTheme = () => {
-    const nextDark = !isDark;
-    setIsDark(nextDark);
-    const mode = nextDark ? "dark" : "light";
-    localStorage.setItem(STORAGE_KEY_THEME, mode);
-    document.documentElement.classList.remove("light", "dark");
-    document.documentElement.classList.add(mode);
-  };
-
   useEffect(() => {
     let active = true;
-    fetchSuggestions(language)
-      .then((res) => {
-        if (active) setSuggestions(res);
-      })
-      .catch(console.error);
+    fetchSuggestions(language).then((result) => {
+      if (active) setSuggestions(result);
+    });
     return () => {
       active = false;
     };
   }, [language]);
-
   useEffect(() => {
-    if (!rateLimit.blocked) return;
-    rateLimitTimer.current = setInterval(() => {
-      setRateLimit((prev) => {
-        const next = prev.retryAfterSec - 1;
-        if (next <= 0) {
-          clearInterval(rateLimitTimer.current!);
-          return { blocked: false, retryAfterSec: 0 };
-        }
-        return { ...prev, retryAfterSec: next };
-      });
-    }, 1000);
-    return () => clearInterval(rateLimitTimer.current!);
-  }, [rateLimit.blocked]);
-
-  const handleSubmit = useCallback(
-    (overrideText?: string) => {
-      const text = (overrideText ?? inputValue).trim();
-      if (!text || isLoading || rateLimit.blocked) return;
-
-      setErrorMsg(null);
-
-      const userMsg: ChatMessage = {
-        id: generateId(),
-        role: "user",
-        content: text,
-        timestamp: new Date(),
-      };
-
-      const assistantId = generateId();
-      const assistantMsg: ChatMessage = {
-        id: assistantId,
-        role: "assistant",
-        content: "",
-        isStreaming: true,
-        timestamp: new Date(),
-      };
-
-      setMessages((prev) => [...prev, userMsg, assistantMsg]);
-      setInputValue("");
-      setIsLoading(true);
-
-      const ctrl = streamChat(
-        text,
-        language,
-        getSessionId(),
-        {
-          onToken: (token) => {
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + token } : m))
-            );
-          },
-          onSources: (sources: Source[]) => {
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantId ? { ...m, sources } : m))
-            );
-          },
-          onMeta: (queryHash: string) => {
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantId ? { ...m, queryHash } : m))
-            );
-          },
-          onError: (code, message) => {
-            if (code === "rate_limit_exceeded") {
-              let secs = 60;
-              const prefixMatch = message.match(/^__retry:(\d+)__(.*)$/s);
-              if (prefixMatch) {
-                secs = parseInt(prefixMatch[1], 10);
-              } else {
-                const legacyMatch = message.match(/(\d+)/);
-                if (legacyMatch) secs = parseInt(legacyMatch[1]);
-              }
-              setRateLimit({ blocked: true, retryAfterSec: secs });
-              setMessages((prev) => prev.filter((m) => m.id !== assistantId));
-              setErrorMsg(
-                language === "uk"
-                  ? `Забагато запитів. Зачекайте ${secs} сек.`
-                  : `Too many requests. Please wait ${secs} sec.`
-              );
-            } else if (code === "network_error" || code === "timeout") {
-              setMessages((prev) => prev.filter((m) => m.id !== assistantId));
-              setErrorMsg(
-                language === "uk"
-                  ? "Помилка мережі або сервера. Перевірте з'єднання."
-                  : "Network or server error. Please check your connection."
-              );
-            } else if (code === "validation_error") {
-              setMessages((prev) => prev.filter((m) => m.id !== assistantId));
-              setErrorMsg(
-                language === "uk"
-                  ? "Недійсний запит. Перевірте текст і спробуйте ще раз."
-                  : "Invalid request. Check your text and try again."
-              );
-            } else {
-              setMessages((prev) => prev.filter((m) => m.id !== assistantId));
-              setErrorMsg(language === "uk" ? `Помилка: ${message}` : `Error: ${message}`);
-            }
-            setIsLoading(false);
-          },
-          onDone: () => {
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantId ? { ...m, isStreaming: false } : m))
-            );
-            setIsLoading(false);
-          },
-        }
-      );
-
-      abortRef.current = ctrl;
-    },
-    [inputValue, isLoading, language, rateLimit.blocked]
-  );
-
-  const handleRetry = useCallback(() => {
-    const lastUserMsg = [...messages].reverse().find((m) => m.role === "user");
-    if (lastUserMsg) {
-      const idx = messages.indexOf(lastUserMsg);
-      setMessages(messages.slice(0, idx));
-      handleSubmit(lastUserMsg.content);
-    }
-  }, [messages, handleSubmit]);
-
-  const handleFeedback = useCallback((messageId: string, feedback: 1 | -1) => {
-    setMessages((prev) =>
-      prev.map((m) => (m.id === messageId ? { ...m, feedback } : m))
+    if (!retryAfter) return;
+    const timer = setTimeout(
+      () => setRetryAfter((value) => Math.max(0, value - 1)),
+      1000,
     );
-  }, []);
+    return () => clearTimeout(timer);
+  }, [retryAfter]);
+  useEffect(() => () => abortRef.current?.abort(), []);
 
-  const handleNewConversation = () => {
-    if (abortRef.current) abortRef.current.abort();
-    const newId = generateId();
-    sessionIdRef.current = newId;
-    sessionStorage.setItem("cb_session_id", newId);
-    sessionStorage.removeItem("cb_messages");
-    setMessages([
-      {
-        id: generateId(),
-        role: "assistant",
-        content: language === "uk" ? WELCOME_UA : WELCOME_EN,
-        timestamp: new Date(),
-      },
-    ]);
-    setIsLoading(false);
+  const getSessionId = () => {
+    if (!sessionRef.current) {
+      try {
+        sessionRef.current =
+          sessionStorage.getItem("cb_session_id") || generateId();
+        sessionStorage.setItem("cb_session_id", sessionRef.current);
+      } catch {
+        sessionRef.current = generateId();
+      }
+    }
+    return sessionRef.current;
+  };
+  const switchLanguage = (lang: Language) => {
+    setLanguage(lang);
     setErrorMsg(null);
-    setRateLimit({ blocked: false, retryAfterSec: 0 });
+    try {
+      localStorage.setItem("cb_language", lang);
+    } catch {
+      /* Optional preference. */
+    }
+  };
+  const toggleTheme = () => {
+    setIsDark((value) => !value);
+    try {
+      localStorage.setItem("cb_theme", isDark ? "light" : "dark");
+    } catch {
+      /* Optional preference. */
+    }
   };
 
+  const handleSubmit = useCallback(
+    (override?: string, retry = false) => {
+      const text = (override ?? inputValue).trim();
+      if (!text || text.length > 500 || isLoading || retryAfter > 0) return;
+      setErrorMsg(null);
+      const assistantId = generateId();
+      activeRequest.current = assistantId;
+      setMessages((prev) => {
+        const lastUser = retry
+          ? prev.findLastIndex((m) => m.role === "user")
+          : -1;
+        const history = lastUser >= 0 ? prev.slice(0, lastUser) : prev;
+        return [
+          ...history,
+          {
+            id: generateId(),
+            role: "user",
+            content: text,
+            timestamp: new Date(),
+          },
+          {
+            id: assistantId,
+            role: "assistant",
+            content: "",
+            isStreaming: true,
+            timestamp: new Date(),
+          },
+        ];
+      });
+      setInputValue("");
+      setIsLoading(true);
+      abortRef.current = streamChat(text, language, getSessionId(), {
+        onToken: (token) => {
+          if (activeRequest.current !== assistantId) return;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantId ? { ...m, content: m.content + token } : m,
+            ),
+          );
+        },
+        onSources: () => {},
+        onMeta: (queryHash) =>
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, queryHash } : m)),
+          ),
+        onError: (code, message) => {
+          if (activeRequest.current !== assistantId) return;
+          setMessages((prev) => prev.filter((m) => m.id !== assistantId));
+          // Error bodies are untrusted diagnostics. Only product copy reaches the UI.
+          if (code === "rate_limit_exceeded") {
+            const seconds = Number(
+              message.match(/^__retry:(\d+)__/)?.[1] || 60,
+            );
+            setRetryAfter(Math.min(300, Math.max(1, seconds)));
+          } else {
+            setErrorMsg(
+              code === "validation_error"
+                ? uk
+                  ? "Спробуй переформулювати запитання — достатньо кількох речень."
+                  : "Try rephrasing your question in a few sentences."
+                : code === "timeout"
+                  ? uk
+                    ? "Відповідь зайняла більше часу, ніж очікувалося. Спробуймо ще раз."
+                    : "The answer took longer than expected. Let’s try again."
+                  : uk
+                    ? "Зараз не вдається з’єднатися з помічником. Твоє запитання збережено — спробуй ще раз трохи пізніше."
+                    : "We can’t reach the assistant right now. Your question is saved — please try again shortly.",
+            );
+          }
+          setIsLoading(false);
+        },
+        onDone: () => {
+          if (activeRequest.current !== assistantId) return;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantId ? { ...m, isStreaming: false } : m,
+            ),
+          );
+          setIsLoading(false);
+        },
+      });
+    },
+    [inputValue, isLoading, retryAfter, language, uk],
+  );
+
+  const handleRetry = () => {
+    const last = [...messages].reverse().find((m) => m.role === "user");
+    if (last) handleSubmit(last.content, true);
+  };
+  const handleNewConversation = () => {
+    activeRequest.current = "";
+    abortRef.current?.abort();
+    sessionRef.current = generateId();
+    try {
+      sessionStorage.setItem("cb_session_id", sessionRef.current);
+    } catch {
+      /* Optional storage. */
+    }
+    setMessages([]);
+    setInputValue("");
+    setIsLoading(false);
+    setErrorMsg(null);
+    setRetryAfter(0);
+  };
+  const handleStop = () => {
+    activeRequest.current = "";
+    abortRef.current?.abort();
+    setMessages((prev) =>
+      prev
+        .filter((m) => !m.isStreaming || m.content)
+        .map((m) => ({ ...m, isStreaming: false })),
+    );
+    setIsLoading(false);
+  };
+  const handleFeedback = (id: string, feedback: 1 | -1) =>
+    setMessages((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, feedback } : m)),
+    );
+  const questions = suggestions.length
+    ? suggestions
+    : starters[language].map((question, id) => ({ id, question }));
+
   return (
-    <div className="cb-app">
-      {/* Top Bar */}
+    <div
+      className={`cb-app ${embedded ? "cb-app--embedded" : "cb-app--workspace"}`}
+      data-theme={isDark ? "dark" : "light"}
+    >
+      {!embedded && <KnowledgeField variant="chat" />}
       <header className="cb-topbar">
         <div className="cb-topbar__inner">
           <div className="cb-brand">
-            <div className="cb-brand__icon" aria-hidden="true">
-              <Bot size={20} strokeWidth={2} />
-            </div>
+            <svg className="cb-monogram" viewBox="0 0 32 36" aria-hidden="true">
+              <path
+                d="M3 33V3h6v13L22 3h8L15 18l15 15h-8L9 20v13H3Z"
+                fill="currentColor"
+              />
+            </svg>
             <div>
-              <div className="cb-brand__title">
-                {language === "uk" ? "AI Чат-бот" : "AI Chatbot"}
-              </div>
-              <div className="cb-brand__status">
-                <span className="cb-status-dot" aria-hidden="true" />
-                {language === "uk" ? "Онлайн" : "Online"}
-              </div>
+              <div className="cb-brand__title">Kafedra.AI</div>
+              <span className="cb-brand__subtitle">
+                {uk ? "ПРОСТІР ДЛЯ ЗАПИТАНЬ" : "A SPACE FOR QUESTIONS"}
+              </span>
             </div>
           </div>
-
+          {!embedded && (
+            <a className="cb-back-to-site" href="/" aria-label="На головну">
+              <ArrowLeft size={15} />
+              <span>{uk ? "Повернутися на сайт" : "Back to website"}</span>
+            </a>
+          )}
           <div className="cb-topbar__actions">
-            <div className="cb-lang-switcher" role="group" aria-label="Language">
-              <button
-                type="button"
-                className={`cb-lang-btn ${language === "uk" ? "cb-lang-btn--active" : ""}`}
-                onClick={() => switchLanguage("uk")}
-                aria-pressed={language === "uk"}
-              >
-                UA
-              </button>
-              <button
-                type="button"
-                className={`cb-lang-btn ${language === "en" ? "cb-lang-btn--active" : ""}`}
-                onClick={() => switchLanguage("en")}
-                aria-pressed={language === "en"}
-              >
-                EN
-              </button>
-            </div>
-
-            <button
-              type="button"
-              className="cb-action-btn"
-              onClick={toggleTheme}
-              title={isDark ? "Світла тема" : "Темна тема"}
-              aria-label="Toggle theme"
+            <div
+              className="cb-lang-switcher"
+              role="group"
+              aria-label="Language"
             >
-              {isDark ? <Sun size={15} /> : <Moon size={15} />}
-            </button>
-
+              {(["uk", "en"] as const).map((lang) => (
+                <button
+                  key={lang}
+                  className={`cb-lang-btn ${language === lang ? "cb-lang-btn--active" : ""}`}
+                  onClick={() => switchLanguage(lang)}
+                  aria-pressed={language === lang}
+                >
+                  {lang === "uk" ? "UA" : "EN"}
+                </button>
+              ))}
+            </div>
+            <span className="cb-toolbar-divider" aria-hidden="true" />
             <button
-              type="button"
               className="cb-action-btn"
               onClick={handleNewConversation}
-              title={language === "uk" ? "Нова розмова" : "New chat"}
+              aria-label={uk ? "Новий чат" : "New chat"}
+              title={uk ? "Новий чат" : "New chat"}
             >
-              <RotateCcw size={14} />
-              <span className="cb-hide-mobile">
-                {language === "uk" ? "Новий чат" : "New chat"}
-              </span>
+              <Plus size={18} />
+              <span className="cb-hide-mobile">{uk ? "Новий" : "New"}</span>
             </button>
-
-            <a
-              href="/admin"
-              className="cb-action-btn cb-action-btn--primary"
-              title={language === "uk" ? "Вхід в адмін-панель" : "Admin Sign in"}
+            <button
+              className="cb-action-btn cb-theme"
+              onClick={toggleTheme}
+              aria-label={uk ? "Змінити тему" : "Toggle theme"}
             >
-              <LogIn size={14} />
-              <span>{language === "uk" ? "Вхід" : "Sign in"}</span>
-            </a>
+              {isDark ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+            {embedded && (
+              <>
+                <span
+                  className="cb-toolbar-divider cb-panel-divider"
+                  aria-hidden="true"
+                />
+                <a
+                  className="cb-action-btn cb-expand"
+                  href="/chat"
+                  aria-label={
+                    uk ? "Відкрити окрему сторінку чату" : "Open full chat"
+                  }
+                  title={uk ? "Окрема сторінка" : "Full page"}
+                >
+                  <ArrowUpRight size={17} />
+                </a>
+                <button
+                  className="cb-action-btn cb-close"
+                  onClick={onClose}
+                  aria-label="Закрити чат"
+                  title={uk ? "Закрити чат" : "Close chat"}
+                >
+                  <X size={18} />
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
-
-      {/* Main Conversation Area */}
       <main className="cb-main">
-        <div className="cb-main__inner">
-          {rateLimit.blocked && (
-            <div className="cb-rate-limit-banner" role="alert">
-              {language === "uk"
-                ? `Ліміт запитів. Зачекайте ${rateLimit.retryAfterSec} сек.`
-                : `Rate limit reached. Wait ${rateLimit.retryAfterSec} sec.`}
+        <div
+          className={`cb-main__inner ${!messages.length ? "cb-main__inner--empty" : ""}`}
+        >
+          {!messages.length ? (
+            <div className="cb-welcome">
+              <div className="cb-welcome__heading">
+                <h1>
+                  {uk ? (
+                    <>
+                      Про що хочеш
+                      <br />
+                      <em>запитати?</em>
+                    </>
+                  ) : (
+                    <>
+                      What would you
+                      <br />
+                      <em>like to know?</em>
+                    </>
+                  )}
+                </h1>
+                <KnowledgeArch compact />
+              </div>
+              <p className="cb-welcome__description">
+                {uk
+                  ? "Вступ, навчання та життя в Острозькій академії."
+                  : "Admissions, courses and life at Ostroh Academy."}
+              </p>
+              <div className="cb-suggestions">
+                <div className="cb-suggestions__label">
+                  {uk ? "НАПРИКЛАД" : "FOR EXAMPLE"}
+                  <span aria-hidden="true">↓</span>
+                </div>
+                {questions.map((item, index) => (
+                  <button
+                    key={item.id}
+                    className="cb-suggestion-chip"
+                    onClick={() => handleSubmit(item.question)}
+                  >
+                    <span className="cb-suggestion-number">0{index + 1}</span>
+                    <span>{item.question}</span>
+                    <ArrowUpRight size={17} />
+                  </button>
+                ))}
+              </div>
             </div>
+          ) : (
+            <>
+              <div className="cb-conversation-label">
+                <span>{uk ? "ТВІЙ ДІАЛОГ" : "YOUR CONVERSATION"}</span>
+                <span>K / AI</span>
+              </div>
+              <MessageList
+                messages={messages}
+                isLoading={isLoading}
+                lang={language}
+                onFeedback={handleFeedback}
+              />
+            </>
           )}
-
-          {errorMsg && !rateLimit.blocked && (
-            <div className="cb-error-banner" role="alert">
-              <div className="cb-error-banner__content">{errorMsg}</div>
-              <div className="cb-error-banner__actions">
-                <button type="button" className="cb-error-retry" onClick={handleRetry}>
-                  {language === "uk" ? "Повторити" : "Retry"}
-                </button>
-                <button
-                  type="button"
-                  className="cb-error-dismiss"
-                  onClick={() => setErrorMsg(null)}
-                  aria-label="Close"
-                >
-                  ✕
-                </button>
+          {retryAfter > 0 && (
+            <div className="cb-rate-limit-banner" role="alert">
+              <span className="cb-notice-index">i</span>
+              <div>
+                <strong>
+                  {uk ? "Зробімо невелику паузу" : "Let’s take a short pause"}
+                </strong>
+                <p>
+                  {uk
+                    ? `Наступне запитання можна надіслати через ${retryAfter} с.`
+                    : `You can send another question in ${retryAfter}s.`}
+                </p>
               </div>
             </div>
           )}
-
-          <MessageList
-            messages={messages}
-            isLoading={isLoading}
-            lang={language}
-            onFeedback={handleFeedback}
-          />
-
-          {!isLoading && messages.length <= 1 && suggestions.length > 0 && (
-            <div className="cb-suggestions">
-              {suggestions.map((s) => (
+          {errorMsg && (
+            <div className="cb-error-banner" role="alert">
+              <div className="cb-error-banner__heading">
+                <span className="cb-notice-index">!</span>
+                <strong>
+                  {uk ? "Зв’язок перервався" : "Connection interrupted"}
+                </strong>
                 <button
-                  type="button"
-                  key={s.id}
-                  className="cb-suggestion-chip"
-                  onClick={() => handleSubmit(s.question)}
+                  className="cb-error-dismiss"
+                  onClick={() => setErrorMsg(null)}
+                  aria-label={uk ? "Закрити повідомлення" : "Dismiss message"}
                 >
-                  {s.question}
+                  <X size={16} />
                 </button>
-              ))}
+              </div>
+              <p className="cb-error-banner__content">{errorMsg}</p>
+              <button className="cb-error-retry" onClick={handleRetry}>
+                <RotateCcw size={13} />
+                {uk ? "Повторити" : "Retry"}
+                <ArrowRight size={14} />
+              </button>
             </div>
           )}
         </div>
       </main>
-
-      {/* Bottom Input Dock */}
       <footer className="cb-dock">
         <div className="cb-dock__inner">
           <MessageInput
@@ -424,10 +500,28 @@ export default function ChatApp() {
             onSubmit={() => handleSubmit()}
             isLoading={isLoading}
             language={language}
+            blocked={retryAfter > 0}
+            onStop={handleStop}
           />
+          <div className="cb-bottomline">
+            <span>
+              KAFEDRA.AI <span aria-hidden="true">/</span>{" "}
+              {uk ? "ДІАЛОГ" : "DIALOGUE"}
+            </span>
+            {!embedded && (
+              <a href="/admin">
+                {uk ? "Адміністрування" : "Administration"}{" "}
+                <ArrowUpRight size={10} />
+              </a>
+            )}
+            <span>
+              {uk
+                ? "Перевіряй важливу інформацію."
+                : "Verify important information."}
+            </span>
+          </div>
         </div>
       </footer>
     </div>
   );
 }
-
