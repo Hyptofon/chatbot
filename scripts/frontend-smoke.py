@@ -4,6 +4,7 @@ Install: python -m pip install playwright && python -m playwright install chromi
 Run with a local server: python scripts/frontend-smoke.py http://127.0.0.1:4321
 Uses installed Chrome if available, otherwise Playwright Chromium.
 """
+import re
 import json
 import sys
 from pathlib import Path
@@ -62,6 +63,20 @@ with sync_playwright() as p:
     context.route('**/api/v1/**', api)
     page.goto(BASE, wait_until='networkidle')
     expect(page.locator('.floating-chat')).to_be_hidden()
+    expect(page.locator('.stop-motion')).to_be_hidden()
+    expect(page.locator('.hero')).to_have_class(re.compile(r'.*scene-idle.*'))
+    page.emulate_media(reduced_motion="no-preference")
+    page.locator('.sky-change').click()
+    expect(page.locator('.sky-change')).to_have_attribute('aria-pressed', 'true')
+    page.locator('.sky-change').click()
+    page.locator('.stop-motion').click()
+    expect(page.locator('.hero')).to_have_class(re.compile(r'.*scene-idle.*'))
+    page.locator('.stop-motion').click()
+    page.locator('.topic-card').first.hover()
+    expect(page.locator('.projecting canvas')).to_be_visible()
+    page.mouse.move(0,0)
+    page.emulate_media(reduced_motion="reduce")
+    page.evaluate("window.scrollTo({top:0,behavior:'instant'})")
     expect(page).to_have_title('Kafedra.AI — знання починаються із запитання')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Desktop overflow'
     # Reduced motion also makes below-the-fold content visible for a full-page review.
@@ -204,5 +219,5 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Закрити чат').click()
     expect(page.locator('dialog')).not_to_be_visible()
     assert not errors, errors
-    print('PASS: landing and chat at 4 widths, drawer, focus, Escape, prompt, SSE, hidden sources, feedback, languages, retry, rate limit, reset, truncated stream, timeout, HTML 404/502/200 and SSE error sanitization, /chat, session restore, mobile menu, FAQ, reduced motion.')
+    print('PASS: sky switch, pause, particle hover, landing and chat at 4 widths, drawer, focus, Escape, prompt, SSE, hidden sources, feedback, languages, retry, rate limit, reset, truncated stream, timeout, HTML 404/502/200 and SSE error sanitization, /chat, session restore, mobile menu, FAQ, reduced motion.')
     browser.close()

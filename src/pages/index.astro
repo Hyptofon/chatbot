@@ -2,10 +2,11 @@
 import SiteIcons from "../components/SiteIcons.astro";
 import "../styles/global.css";
 import "../styles/landing.css";
+import "../styles/experience.css";
 import ChatLauncher from "../components/Chat/ChatLauncher";
 import BrandMark from "../components/BrandMark.astro";
 import KnowledgeArch from "../components/KnowledgeArch";
-import KnowledgeField from "../components/KnowledgeField";
+import { Pause, Play, Sunrise, MoonStar } from "lucide-react";
 const topics = [
   {
     n: "01",
@@ -76,12 +77,16 @@ const topics = [
     </header>
     <main id="main">
       <section class="hero wrap" aria-labelledby="hero-title">
-        <KnowledgeField />
+        <div class="sky" aria-hidden="true">
+          <canvas class="current"></canvas>
+        </div>
         <div class="hero-copy">
           <p class="eyebrow">
             <span class="tiny-square"></span> AI-ПОМІЧНИК ОСТРОЗЬКОЇ АКАДЕМІЇ
           </p><h1 id="hero-title">
-            Твоя академія.<br />На відстані<br /><em>запитання.</em>
+            <span class="title-line"><span>Твоя академія.</span></span>
+            <span class="title-line"><span>На відстані</span></span>
+            <span class="title-line"><span><em>запитання.</em></span></span>
           </h1><p class="hero-description">
             Запитай про вступ, освітні програми чи життя в Острозькій академії.
             Kafedra.AI знайде відповідь у матеріалах університету.
@@ -95,10 +100,55 @@ const topics = [
         </div>
         <div class="hero-art">
           <KnowledgeArch />
+          <svg
+            class="orbit"
+            viewBox="0 0 560 550"
+            fill="none"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id="orbit-color">
+                <stop stop-color="#498fff" stop-opacity="0"></stop><stop
+                  offset=".13"
+                  stop-color="#6dbfff"
+                  stop-opacity=".65"></stop><stop
+                  offset=".65"
+                  stop-color="#c3fcff"></stop><stop
+                  offset="1"
+                  stop-color="#679aff"
+                  stop-opacity=".08"></stop>
+              </linearGradient></defs
+            >
+            <g transform="rotate(-23 280 275)">
+              <path
+                id="orbit-track"
+                d="M-45 241 C-157 432 715 433 605 241"
+                stroke="url(#orbit-color)"
+                stroke-width=".9"></path>
+              <use
+                href="#orbit-track"
+                class="trail"
+                stroke="#c1faff"
+                stroke-width="1.8"></use>
+              <circle r="4" class="satellite" fill="white"></circle>
+            </g></svg
+          >
         </div>
         <div class="hero-bottom">
-          <span>KAFEDRA.AI <span class="muted">/</span> ОСТРОГ, УКРАЇНА</span><a
-            href="#about">Про проєкт <span aria-hidden="true">↓</span></a
+          <div class="scene-controls">
+            <button
+              class="sky-change"
+              aria-label="Змінити освітлення"
+              aria-pressed="false"
+              ><Sunrise size={17} /><MoonStar size={17} /><span>Світанок</span
+              ></button
+            >
+            <button
+              class="stop-motion"
+              aria-label="Призупинити анімації"
+              aria-pressed="false"><Pause size={15} /><Play size={15} /></button
+            >
+          </div><a href="#about">Про проєкт <span aria-hidden="true">↓</span></a
           >
         </div>
       </section>
@@ -106,6 +156,34 @@ const topics = [
         <div class="wrap about-grid">
           <p class="section-label">
             <span>01 / ІДЕЯ</span><span class="label-line"></span>
+            <svg
+              class="folio"
+              viewBox="-180 -162 360 324"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle r="145" stroke="#9ab6e3" stroke-dasharray="1 6"></circle>
+              <path
+                d="M-172 0h344M0-162v324"
+                stroke="#9ab6e3"
+                stroke-width=".6"
+                stroke-dasharray="3 5"></path>
+              {
+                [-1, 1].map((side) => (
+                  <g transform={`scale(${side} 1)`}>
+                    {Array.from({ length: 23 }, (_, i) => (
+                      <path
+                        style={`--leaf:${i}`}
+                        d="M0 76Q60 31 150 53V-64Q65-87 0-28Z"
+                        fill={i === 0 ? "#1948a5" : "#e4f0ff"}
+                        stroke="#2863cf"
+                        stroke-width=".95"
+                      />
+                    ))}
+                  </g>
+                ))
+              }
+            </svg>
           </p><div>
             <h2>
               Про академію<br /><em>своїми словами.</em>
@@ -125,6 +203,17 @@ const topics = [
           </div>
         </div>
       </section>
+      <div class="ribbon" aria-hidden="true">
+        <div>
+          {
+            Array.from({ length: 5 }, () => (
+              <span>
+                Вступ <i>✳</i> Навчання <i>✳</i> <em>Академія</em> <i>✳</i>{" "}
+              </span>
+            ))
+          }
+        </div>
+      </div>
       <section id="possibilities" class="possibilities wrap">
         <div class="section-heading">
           <p class="section-label">02 / ТВОЇ МОЖЛИВОСТІ</p><div>
@@ -271,7 +360,9 @@ const topics = [
         </div>
       </section>
       <section class="final-cta wrap">
-        <div class="cta-top">
+        <canvas class="current" aria-hidden="true"></canvas><div
+          class="cta-top"
+        >
           <p class="eyebrow">
             <span class="tiny-square"></span> ЧАТ БЕЗ РЕЄСТРАЦІЇ
           </p><span aria-hidden="true">( ? )</span>
@@ -301,6 +392,7 @@ const topics = [
     </footer>
     <ChatLauncher client:load />
     <script>
+      import "../lib/experience";
       const toggle = document.querySelector<HTMLButtonElement>(".menu-toggle");
       const menu = document.querySelector<HTMLElement>("#mobile-nav");
       function closeMenu() {
@@ -337,72 +429,6 @@ const topics = [
           el.classList.add("reveal");
           observer.observe(el);
         });
-      const art = document.querySelector<HTMLElement>(".hero-art");
-      const atmosphere =
-        document.querySelector<HTMLElement>(".knowledge-field");
-      if (atmosphere) {
-        let inView = true;
-        const syncAtmosphere = () =>
-          atmosphere.classList.toggle("is-paused", !inView || document.hidden);
-        new IntersectionObserver((entries) => {
-          inView = entries[0].isIntersecting;
-          syncAtmosphere();
-        }).observe(atmosphere);
-        document.addEventListener("visibilitychange", syncAtmosphere);
-      }
-      // CSS handles the animation; pause it outside the viewport to avoid idle work.
-      if (art)
-        new IntersectionObserver((entries) => {
-          art.classList.toggle("art-paused", !entries[0].isIntersecting);
-        }).observe(art);
-      const motionAllowed = window.matchMedia(
-        "(prefers-reduced-motion: no-preference)",
-      ).matches;
-      if (motionAllowed) {
-        const progress =
-          document.querySelector<HTMLElement>(".reading-progress");
-        let scheduled = false;
-        window.addEventListener(
-          "scroll",
-          () => {
-            if (scheduled) return;
-            scheduled = true;
-            requestAnimationFrame(() => {
-              const distance =
-                document.documentElement.scrollHeight - innerHeight;
-              progress?.style.setProperty(
-                "--progress",
-                String(distance > 0 ? scrollY / distance : 0),
-              );
-              scheduled = false;
-            });
-          },
-          { passive: true },
-        );
-      }
-
-      if (
-        art &&
-        window.matchMedia(
-          "(pointer:fine) and (prefers-reduced-motion: no-preference)",
-        ).matches
-      ) {
-        art.addEventListener("pointermove", (event) => {
-          const box = art.getBoundingClientRect();
-          art.style.setProperty(
-            "--rotate-y",
-            `${((event.clientX - box.left) / box.width - 0.5) * 10}deg`,
-          );
-          art.style.setProperty(
-            "--rotate-x",
-            `${-((event.clientY - box.top) / box.height - 0.5) * 8}deg`,
-          );
-        });
-        art.addEventListener("pointerleave", () => {
-          art.style.setProperty("--rotate-x", "0deg");
-          art.style.setProperty("--rotate-y", "0deg");
-        });
-      }
     </script>
   </body>
 </html>

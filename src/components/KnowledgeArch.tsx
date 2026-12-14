@@ -92,6 +92,7 @@ export default function KnowledgeArch({
         })}
         <path
           d="M160 438V235a95 95 0 0 1 190 0v203"
+          className="portal-sky"
           fill={paint("sky")}
           stroke="#80cdff"
         />
@@ -105,7 +106,13 @@ export default function KnowledgeArch({
             opacity=".55"
             strokeWidth=".7"
           />
-          <circle cx="255" cy="273" r="48" fill="#e1fbff" />
+          <circle
+            className="moon-disc"
+            cx="255"
+            cy="273"
+            r="48"
+            fill="#e1fbff"
+          />
         </g>
         <g fill="#d8fbff">
           <path d="M211 233l2 10 9 2-9 2-2 10-2-10-9-2 9-2Zm83-65 1 7 7 1-7 1-1 7-1-7-7-1 7-1Z" />
@@ -121,7 +128,7 @@ export default function KnowledgeArch({
         {/* A miniature academic skyline, framed by the opening. */}
         <path d="M160 344l27-17 33 9 58-19 33 12 39-21v95H160" fill="#447ecd" />
         <path d="M160 351l38-19 30 19 45-12 41-3 36 17v52H160" fill="#234998" />
-        <g fill="#102865">
+        <g className="clocktower" fill="#102865">
           <path d="M160 362h190v53H160zM160 360l12-15h166l12 15ZM228 348h54v52h-54zM224 345l31-20 31 20Zm14-15v-43h34v43Zm-3-45q0-17 15-23l5-24 5 24q15 6 15 23Z" />
           <path
             d="M255 228v40M235 289h40M226 349h58M160 365h190"
@@ -163,6 +170,8 @@ export default function KnowledgeArch({
             <path
               key={i}
               d={`M${255 - w} ${y}h${w * 2}v${1 + 3 * t}h${-2 * w}Z`}
+              className="stair"
+              style={{ animationDelay: i * 0.12 + "s" }}
               fill={paint("step")}
               opacity={1 - 0.7 * t}
             />
