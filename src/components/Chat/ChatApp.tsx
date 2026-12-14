@@ -309,12 +309,7 @@ export default function ChatApp({
       <header className="cb-topbar">
         <div className="cb-topbar__inner">
           <div className="cb-brand">
-            <svg className="cb-monogram" viewBox="0 0 32 36" aria-hidden="true">
-              <path
-                d="M3 33V3h6v13L22 3h8L15 18l15 15h-8L9 20v13H3Z"
-                fill="currentColor"
-              />
-            </svg>
+            <img className="cb-monogram" src="/kai.svg" alt="" width="32" height="28" />
             <div>
               <div className="cb-brand__title">Kafedra.AI</div>
               <span className="cb-brand__subtitle">

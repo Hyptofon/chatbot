@@ -21,7 +21,7 @@ export type Tab = keyof typeof sections;
 export function Brand() {
   return (
     <a href="/" className="admin-brand" aria-label="Kafedra.AI — головна">
-      <img src="/favicon.svg" alt="" width="32" height="32" />
+      <img src="/kai.svg" alt="" width="32" height="28" />
       Kafedra<span>.AI</span>
     </a>
   );

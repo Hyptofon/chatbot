@@ -1,4 +1,5 @@
 ---
+import SiteIcons from "../components/SiteIcons.astro";
 import "../styles/global.css";
 import "../styles/landing.css";
 import ChatLauncher from "../components/Chat/ChatLauncher";
@@ -38,8 +39,7 @@ const topics = [
       content="Kafedra.AI — AI-помічник для знайомства з Острозькою академією. Запитуй про вступ, навчання та університетське життя."
     />
     <title>Kafedra.AI — знання починаються із запитання</title>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="manifest" href="/site.webmanifest" />
+    <SiteIcons />
   </head>
   <body class="landing">
     <div class="reading-progress" aria-hidden="true"></div>
