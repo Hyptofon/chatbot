@@ -19,25 +19,27 @@ export function useOverview() {
   const [fb, setFb] = useState<FeedbackStat | null>(null);
   const [audit, setAudit] = useState<AuditResponse | null>(null);
   const [days, setDays] = useState(30);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
+    setFailed(false);
     setLoading(true);
     try {
       const [s, d, q, f, a] = await Promise.all([
-        fetchSummary(days).catch(() => null),
-        fetchDaily(days).catch(() => []),
-        fetchTopQueries(days, 10).catch(() => []),
-        fetchFeedback(days).catch(() => null),
-        fetchAudit(0, 5).catch(() => null),
+        fetchSummary(days),
+        fetchDaily(days),
+        fetchTopQueries(days, 10),
+        fetchFeedback(days),
+        fetchAudit(0, 5),
       ]);
       setSummary(s);
-      setDaily(d);
-      setTopQ(q);
+      setDaily(d ?? []);
+      setTopQ(q ?? []);
       setFb(f);
       setAudit(a);
     } catch (e) {
-      console.error(e);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -48,6 +50,7 @@ export function useOverview() {
   }, [load]);
 
   return {
+    failed,
     summary,
     daily,
     topQ,

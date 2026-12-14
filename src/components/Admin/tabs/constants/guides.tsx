@@ -3,29 +3,15 @@
  */
 import {
   BarChart2,
-  CalendarDays,
   Star,
-  ThumbsUp,
   MessageSquare,
-  Zap,
   ThumbsDown,
-  ShieldOff,
   FlaskConical,
   SlidersHorizontal,
-  Shuffle,
-  Trophy,
   Brain,
-  FileType,
   SearchCheck,
-  RefreshCcw,
-  Shield,
-  UserPlus,
-  Ban,
-  Trash2,
   Activity,
-  Fingerprint,
   Filter,
-  Tag,
 } from "lucide-react";
 import type { PageGuideProps } from "../../ui/PageGuide";
 
@@ -33,7 +19,8 @@ export interface PageGuideConfig extends PageGuideProps {}
 
 export const OVERVIEW_GUIDE: PageGuideConfig = {
   title: "Як користуватися цією сторінкою",
-  summary: "Загальна статистика роботи чат-бота, швидкість відповідей та оцінки користувачів",
+  summary:
+    "Загальна статистика роботи чат-бота, швидкість відповідей та оцінки користувачів",
   categories: [
     {
       id: "stats",
@@ -74,7 +61,8 @@ export const OVERVIEW_GUIDE: PageGuideConfig = {
 
 export const QUERIES_GUIDE: PageGuideConfig = {
   title: "Як користуватися цією сторінкою",
-  summary: "Детальний журнал звернень до вашого бота, перевірка часу відповідей та дизлайків",
+  summary:
+    "Детальний журнал звернень до вашого бота, перевірка часу відповідей та дизлайків",
   categories: [
     {
       id: "log",
@@ -115,7 +103,8 @@ export const QUERIES_GUIDE: PageGuideConfig = {
 
 export const PROMPTS_GUIDE: PageGuideConfig = {
   title: "Як користуватися цією сторінкою",
-  summary: "A/B тестування характеру та системних інструкцій для штучного інтелекту",
+  summary:
+    "A/B тестування характеру та системних інструкцій для штучного інтелекту",
   categories: [
     {
       id: "ab",
@@ -156,7 +145,8 @@ export const PROMPTS_GUIDE: PageGuideConfig = {
 
 export const DOCUMENTS_GUIDE: PageGuideConfig = {
   title: "Як користуватися цією сторінкою",
-  summary: "Управління знаннями чат-бота (завантаження офіційних документів, положень та довідників)",
+  summary:
+    "Управління знаннями чат-бота (завантаження офіційних документів, положень та довідників)",
   categories: [
     {
       id: "upload",
@@ -196,7 +186,7 @@ export const DOCUMENTS_GUIDE: PageGuideConfig = {
 };
 
 export const AUDIT_GUIDE: PageGuideConfig = {
-  title: "Як користуватися Audit Log",
+  title: "Як читати журнал дій",
   summary: "Журнал безпеки та моніторинг операцій адміністраторів сайту",
   categories: [
     {

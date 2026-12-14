@@ -5,7 +5,11 @@
 
 const getRawApiBase = (): string => {
   const url = (import.meta.env?.PUBLIC_API_URL ?? "").trim();
-  if (typeof window !== "undefined" && window.location.protocol === "https:" && url.startsWith("http://")) {
+  if (
+    typeof window !== "undefined" &&
+    window.location.protocol === "https:" &&
+    url.startsWith("http://")
+  ) {
     return "";
   }
   return url;
@@ -31,7 +35,7 @@ export const refreshAccessToken = async (): Promise<string | null> => {
       credentials: "include",
     });
     if (!res.ok) return null;
-    const data = await res.json() as { token: string };
+    const data = (await res.json()) as { token: string };
     setToken(data.token);
     return data.token;
   } catch (err) {
@@ -50,7 +54,7 @@ export class ApiError extends Error {
     status: number,
     code?: string,
     field?: string,
-    fieldErrors?: Record<string, string>
+    fieldErrors?: Record<string, string>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -69,20 +73,20 @@ export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
   };
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  let res = await fetch(`${API_BASE}${path}`, { 
-    ...opts, 
+  let res = await fetch(`${API_BASE}${path}`, {
+    ...opts,
     headers,
-    credentials: "include"
+    credentials: "include",
   });
 
   if (res.status === 401 && token) {
     const newAuth = await refreshAccessToken();
     if (newAuth) {
       headers["Authorization"] = `Bearer ${newAuth}`;
-      res = await fetch(`${API_BASE}${path}`, { 
-        ...opts, 
+      res = await fetch(`${API_BASE}${path}`, {
+        ...opts,
         headers,
-        credentials: "include"
+        credentials: "include",
       });
     } else {
       clearToken();
@@ -101,7 +105,9 @@ export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
         const parsed = JSON.parse(errorText);
         if (parsed && typeof parsed === "object") {
           const msg = parsed.message || parsed.error || `HTTP ${res.status}`;
-          const code = parsed.code || (typeof parsed.error === "string" ? parsed.error : undefined);
+          const code =
+            parsed.code ||
+            (typeof parsed.error === "string" ? parsed.error : undefined);
           const field = parsed.field;
           const fieldErrors: Record<string, string> = parsed.field_errors || {};
           if (field && msg && !fieldErrors[field]) {
@@ -112,11 +118,13 @@ export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
       } catch (e) {
         if (e instanceof ApiError) throw e;
       }
-      throw new ApiError(errorText, res.status);
+      throw new ApiError("Сервіс тимчасово недоступний", res.status);
     }
     throw new ApiError(`HTTP ${res.status}: ${res.statusText}`, res.status);
   }
   if (res.status === 204) return {} as T;
   const text = await res.text();
+  if (text.trimStart().startsWith("<"))
+    throw new ApiError("Сервіс тимчасово недоступний", 503);
   return text.trim() ? (JSON.parse(text) as T) : ({} as T);
 }

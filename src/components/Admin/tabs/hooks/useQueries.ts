@@ -3,17 +3,19 @@ import { fetchQueries, type QueryRow } from "../../api";
 
 export function useQueries() {
   const [queries, setQueries] = useState<QueryRow[]>([]);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [days, setDays] = useState(30);
   const [page, setPage] = useState(0);
   const perPage = 20;
 
   const load = useCallback(async () => {
+    setFailed(false);
     setLoading(true);
     try {
-      setQueries(await fetchQueries(days, 200));
+      setQueries((await fetchQueries(days, 200)) ?? []);
     } catch (e) {
-      console.error(e);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -36,6 +38,8 @@ export function useQueries() {
   };
 
   return {
+    failed,
+    load,
     queries,
     loading,
     days,

@@ -1,7 +1,14 @@
+import { LoadError } from "../ui";
 import { cn } from "@/lib/utils";
-import { Clock, MessageSquare, RefreshCw, ThumbsDown, ThumbsUp } from "lucide-react";
+import {
+  Clock,
+  MessageSquare,
+  RefreshCw,
+  ThumbsDown,
+  ThumbsUp,
+} from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useState } from "react";
+
 import { AnimatedSection, PageGuide, StatCard, TabLoader } from "../ui";
 import { AuditLogPreview } from "./components/AuditLogPreview";
 import { DailyQueriesChart } from "./components/DailyQueriesChart";
@@ -10,33 +17,36 @@ import { TopQueriesList } from "./components/TopQueriesList";
 import { OVERVIEW_GUIDE } from "./constants/guides";
 import { useOverview } from "./hooks/useOverview";
 
-function AnimCount({ target }: { target: number }) {
-  const [val, setVal] = useState(0);
-  useEffect(() => {
-    const duration = 1200;
-    const start = performance.now();
-    const tick = (now: number) => {
-      const p = Math.min((now - start) / duration, 1);
-      const eased = 1 - Math.pow(1 - p, 3);
-      setVal(Math.floor(eased * target));
-      if (p < 1) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }, [target]);
-  return <>{val}</>;
-}
-
 export function OverviewTab() {
-  const { summary, daily, topQ, fb, audit, days, setDays, loading, load } = useOverview();
+  const {
+    failed,
+    summary,
+    daily,
+    topQ,
+    fb,
+    audit,
+    days,
+    setDays,
+    loading,
+    load,
+  } = useOverview();
 
   if (loading) return <TabLoader />;
+  if (failed) return <LoadError retry={load} />;
 
   return (
     <div className="space-y-6">
-      <AnimatedSection i={0} className="flex flex-wrap items-center justify-between gap-4">
+      <AnimatedSection
+        i={0}
+        className="flex flex-wrap items-center justify-between gap-4"
+      >
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-foreground">Аналітика</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">Статистика використання чат-бота</p>
+          <h2 className="text-2xl font-bold tracking-tight text-foreground">
+            Аналітика
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Статистика використання чат-бота
+          </p>
         </div>
         <div className="flex items-center gap-1 rounded-xl bg-muted/60 p-1 border border-border">
           {[7, 14, 30].map((d) => (
@@ -45,7 +55,9 @@ export function OverviewTab() {
               onClick={() => setDays(d)}
               className={cn(
                 "relative rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer",
-                days === d ? "text-primary font-semibold" : "text-muted-foreground hover:text-foreground"
+                days === d
+                  ? "text-primary font-semibold"
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
               {days === d && (
@@ -55,7 +67,7 @@ export function OverviewTab() {
                   transition={{ type: "spring", stiffness: 400, damping: 30 }}
                 />
               )}
-              <span className="relative z-10">{d}д</span>
+              <span className="relative z-10">{d} дн.</span>
             </button>
           ))}
           <button
@@ -73,37 +85,33 @@ export function OverviewTab() {
       </AnimatedSection>
 
       {summary && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="admin-stats">
           <AnimatedSection i={1}>
             <StatCard
               icon={MessageSquare}
-              label="Всього запитів"
-              value={<AnimCount target={summary.total_queries} />}
-              accent="blue"
+              label="Усього запитів"
+              value={summary.total_queries}
             />
           </AnimatedSection>
           <AnimatedSection i={2}>
             <StatCard
               icon={Clock}
-              label="Сер. відповідь"
-              value={`${(summary.avg_response_ms / 1000).toFixed(1)}с`}
-              accent="cyan"
+              label="Середній час"
+              value={`${(summary.avg_response_ms / 1000).toFixed(1)} с`}
             />
           </AnimatedSection>
           <AnimatedSection i={3}>
             <StatCard
               icon={ThumbsUp}
               label="Позитивних"
-              value={<AnimCount target={fb?.positive ?? 0} />}
-              accent="green"
+              value={fb?.positive ?? 0}
             />
           </AnimatedSection>
           <AnimatedSection i={4}>
             <StatCard
               icon={ThumbsDown}
               label="Негативних"
-              value={<AnimCount target={fb?.negative ?? 0} />}
-              accent="red"
+              value={fb?.negative ?? 0}
             />
           </AnimatedSection>
         </div>

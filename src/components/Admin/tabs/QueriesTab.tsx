@@ -1,3 +1,4 @@
+import { LoadError } from "../ui";
 import { cn } from "@/lib/utils";
 import { MessageCircle } from "lucide-react";
 import { motion } from "motion/react";
@@ -9,6 +10,8 @@ import { useQueries } from "./hooks/useQueries";
 
 export function QueriesTab() {
   const {
+    failed,
+    load,
     queries,
     loading,
     days,
@@ -23,14 +26,20 @@ export function QueriesTab() {
   } = useQueries();
 
   if (loading) return <TabLoader />;
+  if (failed) return <LoadError retry={load} />;
 
   return (
     <div className="space-y-6">
-      <AnimatedSection i={0} className="flex flex-wrap items-center justify-between gap-4">
+      <AnimatedSection
+        i={0}
+        className="flex flex-wrap items-center justify-between gap-4"
+      >
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-foreground">Запити користувачів</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-foreground">
+            Запити користувачів
+          </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {queries.length} запитів за останні {days} днів
+            Запитів у списку за {days} днів — {queries.length}
           </p>
         </div>
         <div className="flex items-center gap-1 rounded-xl bg-muted/60 p-1 border border-border">
@@ -40,7 +49,9 @@ export function QueriesTab() {
               onClick={() => changeDays(d)}
               className={cn(
                 "relative rounded-lg px-3 py-1.5 text-xs font-medium transition-all cursor-pointer",
-                days === d ? "text-primary font-semibold" : "text-muted-foreground hover:text-foreground"
+                days === d
+                  ? "text-primary font-semibold"
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
               {days === d && (
@@ -50,7 +61,7 @@ export function QueriesTab() {
                   transition={{ type: "spring", stiffness: 400, damping: 30 }}
                 />
               )}
-              <span className="relative z-10">{d}д</span>
+              <span className="relative z-10">{d} дн.</span>
             </button>
           ))}
         </div>
