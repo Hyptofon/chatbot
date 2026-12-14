@@ -1,4 +1,4 @@
-import KnowledgeArch from "../KnowledgeArch";
+import { ChatSky } from "./ChatSky";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -303,13 +303,20 @@ export default function ChatApp({
   return (
     <div
       className={`cb-app ${embedded ? "cb-app--embedded" : "cb-app--workspace"}`}
+      lang={language}
       data-theme={isDark ? "dark" : "light"}
     >
       {!embedded && <KnowledgeField variant="chat" />}
       <header className="cb-topbar">
         <div className="cb-topbar__inner">
           <div className="cb-brand">
-            <img className="cb-monogram" src="/kai.svg" alt="" width="32" height="28" />
+            <img
+              className="cb-monogram"
+              src="/kai.svg"
+              alt=""
+              width="32"
+              height="28"
+            />
             <div>
               <div className="cb-brand__title">Kafedra.AI</div>
               <span className="cb-brand__subtitle">
@@ -318,7 +325,11 @@ export default function ChatApp({
             </div>
           </div>
           {!embedded && (
-            <a className="cb-back-to-site" href="/" aria-label="На головну">
+            <a
+              className="cb-back-to-site"
+              href="/"
+              aria-label={uk ? "Повернутися на сайт" : "Back to website"}
+            >
               <ArrowLeft size={15} />
               <span>{uk ? "Повернутися на сайт" : "Back to website"}</span>
             </a>
@@ -376,7 +387,7 @@ export default function ChatApp({
                 <button
                   className="cb-action-btn cb-close"
                   onClick={onClose}
-                  aria-label="Закрити чат"
+                  aria-label={uk ? "Закрити чат" : "Close chat"}
                   title={uk ? "Закрити чат" : "Close chat"}
                 >
                   <X size={18} />
@@ -408,7 +419,7 @@ export default function ChatApp({
                     </>
                   )}
                 </h1>
-                <KnowledgeArch compact />
+                <ChatSky />
               </div>
               <p className="cb-welcome__description">
                 {uk
@@ -418,7 +429,7 @@ export default function ChatApp({
               <div className="cb-suggestions">
                 <div className="cb-suggestions__label">
                   {uk ? "НАПРИКЛАД" : "FOR EXAMPLE"}
-                  <span aria-hidden="true">↓</span>
+                  <span className="cb-rule-line" aria-hidden="true" />
                 </div>
                 {questions.map((item, index) => (
                   <button
@@ -426,7 +437,9 @@ export default function ChatApp({
                     className="cb-suggestion-chip"
                     onClick={() => handleSubmit(item.question)}
                   >
-                    <span className="cb-suggestion-number">0{index + 1}</span>
+                    <span className="cb-suggestion-number">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
                     <span>{item.question}</span>
                     <ArrowUpRight size={17} />
                   </button>
@@ -437,7 +450,7 @@ export default function ChatApp({
             <>
               <div className="cb-conversation-label">
                 <span>{uk ? "ТВІЙ ДІАЛОГ" : "YOUR CONVERSATION"}</span>
-                <span>K / AI</span>
+                <span aria-hidden="true" className="cb-rule-line" />
               </div>
               <MessageList
                 messages={messages}
@@ -499,10 +512,6 @@ export default function ChatApp({
             onStop={handleStop}
           />
           <div className="cb-bottomline">
-            <span>
-              KAFEDRA.AI <span aria-hidden="true">/</span>{" "}
-              {uk ? "ДІАЛОГ" : "DIALOGUE"}
-            </span>
             {!embedded && (
               <a href="/admin">
                 {uk ? "Адміністрування" : "Administration"}{" "}

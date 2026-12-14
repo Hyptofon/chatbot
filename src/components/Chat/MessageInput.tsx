@@ -41,7 +41,7 @@ export function MessageInput({
   return (
     <div className="cb-input-area">
       <div className={`cb-input-wrapper ${value ? "has-value" : ""}`}>
-        <label htmlFor="cb-message-input" className="cb-input-label">
+        <label htmlFor="cb-message-input" className="sr-only">
           {uk ? "ТВОЄ ЗАПИТАННЯ" : "YOUR QUESTION"}
         </label>
         <textarea

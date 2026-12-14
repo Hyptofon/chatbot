@@ -52,7 +52,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  animation: panel-enter 0.35s cubic-bezier(0.22, 0.68, 0.24, 1);
+  animation: panel-enter 0.52s cubic-bezier(0.18, 0.88, 0.23, 1);
 }
 .chat-loading {
   display: grid;
@@ -69,13 +69,11 @@
 .chat-panel .cb-topbar__inner {
   height: 90px;
 }
-.chat-panel .cb-welcome h1 {
-  font-size: 58px;
-}
+
 @keyframes panel-enter {
   from {
     opacity: 0;
-    transform: translateX(50px);
+    transform: perspective(1400px) translateX(16%) rotateY(-6deg);
   }
   to {
     opacity: 1;
@@ -102,8 +100,7 @@
     display: none;
   }
 }
-@media (max-width: 360px) {
-}
+
 @media (prefers-reduced-motion: reduce) {
   .chat-panel {
     animation: none;

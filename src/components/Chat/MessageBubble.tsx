@@ -46,9 +46,9 @@ export function MessageBubble({
     <article className={`cb-message cb-message--${message.role}`}>
       <div className="cb-message__byline">
         <span className="cb-author-mark" aria-hidden="true">
-          {user ? "/" : "K."}
+          {user ? "↗" : <img src="/kai.svg" width="20" height="18" alt="" />}
         </span>
-        <span>{user ? (uk ? "Ви" : "You") : "Kafedra.AI"}</span>
+        <span>{user ? (uk ? "Ти" : "You") : "Kafedra.AI"}</span>
         {!user && message.isStreaming && (
           <span className="cb-writing-label">
             {uk ? "формує відповідь" : "writing"}
@@ -63,7 +63,11 @@ export function MessageBubble({
             <ReactMarkdown>{message.content}</ReactMarkdown>
             {message.isStreaming && !message.content ? (
               <div className="cb-thinking" role="status">
-                <span className="cb-thinking-line" />
+                <span className="cb-pulse" aria-hidden="true">
+                  {Array.from({ length: 12 }, (_, i) => (
+                    <i key={i} style={{ animationDelay: -i * 0.125 + "s" }} />
+                  ))}
+                </span>
                 <span>
                   {uk
                     ? "Шукаю в базі знань академії"

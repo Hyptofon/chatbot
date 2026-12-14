@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { ArrowDown } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { ChatMessage } from "./types";
 import { MessageBubble } from "./MessageBubble";
 
@@ -15,6 +16,7 @@ export function MessageList({
 }) {
   const feed = useRef<HTMLDivElement>(null);
   const following = useRef(true);
+  const [away, setAway] = useState(false);
   const count = useRef(0);
 
   useEffect(() => {
@@ -26,9 +28,15 @@ export function MessageList({
           scrollArea.scrollTop -
           scrollArea.clientHeight <
         100;
+      setAway(!following.current);
     };
     scrollArea.addEventListener("scroll", onScroll, { passive: true });
-    return () => scrollArea.removeEventListener("scroll", onScroll);
+    const resize = new ResizeObserver(onScroll);
+    resize.observe(scrollArea);
+    return () => {
+      resize.disconnect();
+      scrollArea.removeEventListener("scroll", onScroll);
+    };
   }, []);
 
   useEffect(() => {
@@ -39,23 +47,43 @@ export function MessageList({
   }, [messages, isLoading]);
 
   return (
-    <div
-      ref={feed}
-      className="cb-messages"
-      role="log"
-      aria-live="polite"
-      aria-label={
-        lang === "uk" ? "Діалог з Kafedra.AI" : "Conversation with Kafedra.AI"
-      }
-    >
-      {messages.map((message) => (
-        <MessageBubble
-          key={message.id}
-          message={message}
-          lang={lang}
-          onFeedback={onFeedback}
-        />
-      ))}
-    </div>
+    <>
+      <div
+        ref={feed}
+        className="cb-messages"
+        role="log"
+        aria-live="polite"
+        aria-label={
+          lang === "uk" ? "Діалог з Kafedra.AI" : "Conversation with Kafedra.AI"
+        }
+      >
+        {messages.map((message) => (
+          <MessageBubble
+            key={message.id}
+            message={message}
+            lang={lang}
+            onFeedback={onFeedback}
+          />
+        ))}
+      </div>
+      {away && (
+        <div className="cb-jump-slot">
+          <button
+            className="cb-jump"
+            onClick={() => {
+              const area = feed.current?.closest(".cb-main");
+              if (area) {
+                area.scrollTop = area.scrollHeight;
+                following.current = true;
+                setAway(false);
+              }
+            }}
+          >
+            <ArrowDown size={14} />
+            {lang === "uk" ? "До останнього повідомлення" : "Latest message"}
+          </button>
+        </div>
+      )}
+    </>
   );
 }
