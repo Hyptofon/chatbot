@@ -1,0 +1,38 @@
+.arch-svg {
+  display: block;
+  width: 100%;
+}
+.arch-survey {
+  transform-origin: 280px 265px;
+  animation: survey-turn 70s linear infinite;
+}
+.arch-glint {
+  stroke-dasharray: 9 91;
+  animation: arch-trace 11s ease-in-out infinite;
+}
+.arch-moon {
+  animation: moon-rise 12s ease-in-out alternate infinite;
+}
+@keyframes moon-rise {
+  to {
+    transform: translateY(-18px);
+  }
+}
+@keyframes arch-trace {
+  from {
+    stroke-dashoffset: 10;
+  }
+  to {
+    stroke-dashoffset: -90;
+  }
+}
+@keyframes survey-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arch-svg * {
+    animation: none;
+  }
+}

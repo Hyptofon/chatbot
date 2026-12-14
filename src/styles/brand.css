@@ -1,0 +1,33 @@
+@import "@fontsource/source-serif-4/cyrillic-400-italic.css";
+@import "@fontsource/source-serif-4/latin-400-italic.css";
+@font-face {
+  font-family: Manrope;
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2")
+    format("woff2");
+  unicode-range:
+    U+0000-00FF, U+2000-206F, U+20AC, U+2122, U+2190-2199, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: Manrope;
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("@fontsource-variable/manrope/files/manrope-cyrillic-wght-normal.woff2")
+    format("woff2");
+  unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* Shared public-facing palette, harmonized with the Kafedra.AI presentation. */
+:root {
+  --brand-night: #0b1020;
+  --brand-surface: #151c2f;
+  --brand-text: #f4f7fb;
+  --brand-muted: #aeb9cc;
+  --brand-blue: #4f8cff;
+  --brand-cyan: #7be7ff;
+  --brand-action: #3569da;
+  --brand-border: #293754;
+  --brand-paper: #edf2fa;
+}

@@ -23,11 +23,11 @@ export function DocumentList({
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b border-white/[0.06] text-left text-[11px] font-semibold uppercase tracking-wider text-zinc-600">
+          <tr className="border-b border-border text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             <th className="px-3 py-2.5">Файл</th>
             <th className="px-3 py-2.5">Тип</th>
             <th className="px-3 py-2.5">Мова</th>
-            <th className="px-3 py-2.5">Чанків</th>
+            <th className="px-3 py-2.5">Фрагментів</th>
             <th className="px-3 py-2.5">Дата</th>
             <th className="px-3 py-2.5 w-10" />
           </tr>

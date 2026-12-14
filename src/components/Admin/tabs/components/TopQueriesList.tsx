@@ -8,10 +8,12 @@ interface TopQueriesListProps {
 
 export function TopQueriesList({ topQ }: TopQueriesListProps) {
   return (
-    <GlassCard title="Топ запити" icon={Users}>
+    <GlassCard title="Найчастіші запити" icon={Users}>
       {topQ.length === 0 ? (
         <div className="flex h-36 flex-col items-center justify-center rounded-xl border border-dashed border-border/70 bg-muted/15 px-4 text-center">
-          <p className="text-xs font-medium text-foreground">Запитів ще немає</p>
+          <p className="text-xs font-medium text-foreground">
+            Запитів ще немає
+          </p>
           <p className="mt-1 text-[11px] text-muted-foreground">
             Найпопулярніші питання користувачів з'являться тут після діалогів.
           </p>

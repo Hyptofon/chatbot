@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Toaster, toast } from "sonner";
-import { AnimatePresence, motion } from "motion/react";
+import { MotionConfig, AnimatePresence, motion } from "motion/react";
 import {
   getToken,
   clearToken,
@@ -8,7 +8,7 @@ import {
   logout as apiLogout,
 } from "./api";
 import { LoginScreen } from "./LoginScreen";
-import { Sidebar, type Tab } from "./Sidebar";
+import { AdminHeader, type Tab } from "./AdminHeader";
 import { OverviewTab } from "./tabs/OverviewTab";
 import { DocumentsTab } from "./tabs/DocumentsTab";
 import { QueriesTab } from "./tabs/QueriesTab";
@@ -86,45 +86,50 @@ export default function AdminPanel() {
   }
 
   return (
-    <ConfirmProvider>
-      <div className="flex min-h-screen bg-background font-[Roboto,system-ui,sans-serif] text-foreground antialiased transition-colors duration-200">
-        <Toaster
-          toastOptions={{
-            style: {
-              background: "var(--card)",
-              color: "var(--card-foreground)",
-              borderColor: "var(--border)",
-            },
-          }}
-        />
+    <MotionConfig reducedMotion="user">
+      <ConfirmProvider>
+        <div className="admin-shell">
+          <Toaster
+            toastOptions={{
+              style: {
+                background: "var(--card)",
+                color: "var(--card-foreground)",
+                borderColor: "var(--border)",
+              },
+            }}
+          />
 
-        <Sidebar
-          active={tab}
-          onChange={setTab}
-          onLogout={handleLogout}
-        />
+          <AdminHeader
+            active={tab}
+            onChange={(id) => {
+              setTab(id);
+              window.scrollTo({ top: 0, behavior: "instant" });
+            }}
+            onLogout={handleLogout}
+          />
 
-        <main className="ml-[220px] flex-1 overflow-y-auto p-6 md:ml-[240px] md:p-8">
-          <div className="mx-auto max-w-[1400px]">
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={tab}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.25 }}
-              >
-                {tab === "overview" && <OverviewTab />}
-                {tab === "documents" && <DocumentsTab />}
-                {tab === "queries" && <QueriesTab />}
-                {tab === "models" && <ModelsTab />}
-                {tab === "prompts" && <PromptsTab />}
-                {tab === "audit" && <AuditTab />}
-              </motion.div>
-            </AnimatePresence>
-          </div>
-        </main>
-      </div>
-    </ConfirmProvider>
+          <main className="admin-content">
+            <div className="mx-auto max-w-[1400px]">
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={tab}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.13 }}
+                >
+                  {tab === "overview" && <OverviewTab />}
+                  {tab === "documents" && <DocumentsTab />}
+                  {tab === "queries" && <QueriesTab />}
+                  {tab === "models" && <ModelsTab />}
+                  {tab === "prompts" && <PromptsTab />}
+                  {tab === "audit" && <AuditTab />}
+                </motion.div>
+              </AnimatePresence>
+            </div>
+          </main>
+        </div>
+      </ConfirmProvider>
+    </MotionConfig>
   );
 }

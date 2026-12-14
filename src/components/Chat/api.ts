@@ -9,7 +9,11 @@ const getApiBase = (): string => {
   if (typeof import.meta !== "undefined" && import.meta.env?.PUBLIC_API_URL) {
     url = (import.meta.env.PUBLIC_API_URL as string).trim();
   }
-  if (typeof window !== "undefined" && window.location.protocol === "https:" && url.startsWith("http://")) {
+  if (
+    typeof window !== "undefined" &&
+    window.location.protocol === "https:" &&
+    url.startsWith("http://")
+  ) {
     return "";
   }
   return url || (typeof window !== "undefined" ? "" : "http://localhost:8280");
@@ -69,13 +73,28 @@ export function streamChat(
   language: Language,
   sessionId: string,
   callbacks: StreamCallbacks,
-  model?: string
+  model?: string,
 ): AbortController {
   const controller = new AbortController();
 
   (async () => {
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    let finished = false;
+    const resetTimeout = () => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 45000);
+    };
     try {
-      const payloadBody: Record<string, string> = { message, language, session_id: sessionId };
+      resetTimeout();
+      const payloadBody: Record<string, string> = {
+        message,
+        language,
+        session_id: sessionId,
+      };
       if (model && model.trim()) {
         payloadBody.model = model.trim();
       }
@@ -88,27 +107,31 @@ export function streamChat(
 
       if (!res.ok || !res.body) {
         const body = await res.text();
-        let errMsg = body || "Unknown server error";
-        let errCode = "http_error";
-        
+        // HTML error pages and upstream diagnostics must never become UI copy.
+        let errMsg = "The assistant is temporarily unavailable.";
+        let errCode = "service_unavailable";
+
         if (res.status === 429) {
           errCode = "rate_limit_exceeded";
           errMsg = "__retry:60__Rate limit exceeded. Please try again later.";
-        } else if (body.includes("data: {")) {
-          const match = body.match(/data: (\{.*?\})/);
-          if (match) {
+        } else if (body.length <= 16384 && !body.trimStart().startsWith("<")) {
+          const payload = body.match(/data: (\{.*?\})/)?.[1] ?? body;
+          if (payload) {
             try {
-              const parsed = JSON.parse(match[1]);
-              if (parsed.error) errCode = parsed.error;
-              if (parsed.message) errMsg = parsed.message;
-              if (typeof parsed.retry_after_seconds === "number") {
-                errMsg = `__retry:${parsed.retry_after_seconds}__${errMsg}`;
-              }
+              const parsed = JSON.parse(payload);
+              if (parsed.error === "validation_error")
+                errCode = "validation_error";
             } catch {}
           }
         }
-        
+
         callbacks.onError(errCode, errMsg);
+        return;
+      }
+
+      if (!res.headers.get("content-type")?.includes("text/event-stream")) {
+        await res.body.cancel();
+        callbacks.onError("service_unavailable", "Expected an event stream.");
         return;
       }
 
@@ -117,16 +140,8 @@ export function streamChat(
       let buffer = "";
       let currentEvent = "message";
 
-      const INACTIVITY_TIMEOUT_MS = 45000;
-      let timeoutId: ReturnType<typeof setTimeout> | undefined;
-      const resetTimeout = () => {
-        clearTimeout(timeoutId);
-        timeoutId = setTimeout(() => {
-          controller.abort(new Error("Network timeout: no data received for 45s"));
-        }, INACTIVITY_TIMEOUT_MS);
-      };
-
       const processLine = (line: string) => {
+        if (finished) return;
         if (line === "") {
           currentEvent = "message";
           return;
@@ -145,6 +160,7 @@ export function streamChat(
 
         const data = line.slice(6);
         if (data === "[DONE]") {
+          finished = true;
           callbacks.onDone();
           return;
         }
@@ -168,14 +184,23 @@ export function streamChat(
           return;
         }
         if (currentEvent === "error") {
+          finished = true;
           try {
             const parsed = JSON.parse(data);
             if (parsed?.error) {
-              callbacks.onError(parsed.error, parsed.message ?? "Unknown error");
+              callbacks.onError(
+                parsed.error,
+                parsed.error === "rate_limit_exceeded"
+                  ? `__retry:${Math.min(300, Math.max(1, Number(parsed.retry_after_seconds) || 60))}__`
+                  : "The assistant could not complete the request.",
+              );
               return;
             }
           } catch {}
-          callbacks.onError("stream_error", data);
+          callbacks.onError(
+            "stream_error",
+            "The assistant could not complete the request.",
+          );
           return;
         }
 
@@ -205,13 +230,24 @@ export function streamChat(
         for (const rawLine of lines) {
           processLine(rawLine.replace(/\r$/, ""));
         }
+        if (finished) {
+          await reader.cancel();
+          break;
+        }
       }
+      if (!finished)
+        callbacks.onError(
+          "network_error",
+          "The response ended unexpectedly. Please try again.",
+        );
     } catch (err) {
-      if ((err as Error).name !== "AbortError" && !String((err as Error).message).includes("Network timeout")) {
-        callbacks.onError("network_error", (err as Error).message);
-      } else if ((err as Error).message === "Network timeout: no data received for 15s") {
+      if (timedOut) {
         callbacks.onError("timeout", "Network connection timed out.");
+      } else if ((err as Error).name !== "AbortError") {
+        callbacks.onError("network_error", (err as Error).message);
       }
+    } finally {
+      clearTimeout(timeoutId);
     }
   })();
 
@@ -258,11 +294,15 @@ export interface SuggestedQuestion {
  *
  * @param language - Filter suggestions by language.
  */
-export async function fetchSuggestions(language: Language): Promise<SuggestedQuestion[]> {
+export async function fetchSuggestions(
+  language: Language,
+): Promise<SuggestedQuestion[]> {
   try {
-    const res = await fetch(`${API_BASE}/api/v1/suggestions?lang=${language}&limit=3`);
+    const res = await fetch(
+      `${API_BASE}/api/v1/suggestions?lang=${language}&limit=3`,
+    );
     if (!res.ok) return [];
-    return await res.json() as SuggestedQuestion[];
+    return (await res.json()) as SuggestedQuestion[];
   } catch (err) {
     console.error("Failed to fetch suggestions", err);
     return [];

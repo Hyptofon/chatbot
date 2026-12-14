@@ -33,3 +33,6 @@ pnpm-debug.log*
 apps/backend/data/
 apps/backend/bin/
 apps/backend/coverage
+
+# local browser review artifacts
+artifacts/

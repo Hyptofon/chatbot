@@ -25,14 +25,17 @@ export function PromptsTable({
             <th className="pb-3 pr-4">Мова</th>
             <th className="pb-3 pr-4 text-center">Статус</th>
             <th className="pb-3 pr-4 text-right">Сесії</th>
-            <th className="pb-3 text-right">Рейтинг (Avg)</th>
+            <th className="pb-3 text-right">Рейтинг</th>
             <th className="pb-3 pl-4 text-right">Дії</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border/40">
           {prompts.map((p) => (
-            <tr key={p.id} className="group transition-colors hover:bg-muted/50">
-              <td className="py-4 pr-4">
+            <tr
+              key={p.id}
+              className="group transition-colors hover:bg-muted/50"
+            >
+              <td data-label="Варіант" className="py-4 pr-4">
                 <div className="font-semibold text-foreground">{p.name}</div>
                 <div
                   className="mt-1 line-clamp-1 max-w-[280px] whitespace-normal text-xs text-muted-foreground leading-tight"
@@ -41,12 +44,12 @@ export function PromptsTable({
                   {p.prompt_text}
                 </div>
               </td>
-              <td className="py-4 pr-4">
+              <td data-label="Мова" className="py-4 pr-4">
                 <Badge color={p.language === "uk" ? "blue" : "purple"}>
-                  {p.language === "uk" ? "🇺🇦 UA" : "🇬🇧 EN"}
+                  {p.language === "uk" ? "UA" : "EN"}
                 </Badge>
               </td>
-              <td className="py-4 pr-4 text-center">
+              <td data-label="Статус" className="py-4 pr-4 text-center">
                 <button
                   onClick={() => onToggleActive(p.id, p.is_active)}
                   className={`inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-bold transition-all hover:scale-105 active:scale-95 ${
@@ -63,10 +66,13 @@ export function PromptsTable({
                   {p.is_active ? "АКТИВНИЙ" : "ВИМКНЕНО"}
                 </button>
               </td>
-              <td className="py-4 pr-4 text-right font-mono text-zinc-400 font-medium">
+              <td
+                data-label="Сесії"
+                className="py-4 pr-4 text-right font-mono text-muted-foreground font-medium"
+              >
                 {p.usage_count}
               </td>
-              <td className="py-4 text-right">
+              <td data-label="Рейтинг" className="py-4 text-right">
                 {p.avg_score !== 0 ? (
                   <div
                     className={`inline-flex items-center justify-end font-mono font-bold text-sm ${
@@ -77,13 +83,16 @@ export function PromptsTable({
                     {p.avg_score.toFixed(2)}
                   </div>
                 ) : (
-                  <span className="text-zinc-600 font-mono">—</span>
+                  <span className="text-muted-foreground font-mono">—</span>
                 )}
               </td>
-              <td className="py-4 pl-4 text-right">
+              <td data-label="Дії" className="py-4 pl-4 text-right">
                 <DropdownMenu.Root>
                   <DropdownMenu.Trigger asChild>
-                    <button className="rounded-lg p-1.5 text-muted-foreground transition-all hover:bg-muted hover:text-foreground focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer">
+                    <button
+                      aria-label="Дії з промптом"
+                      className="rounded-lg p-1.5 text-muted-foreground transition-all hover:bg-muted hover:text-foreground focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
+                    >
                       <MoreVertical size={16} />
                     </button>
                   </DropdownMenu.Trigger>
@@ -119,8 +128,12 @@ export function PromptsTable({
           ))}
           {prompts.length === 0 && (
             <tr>
-              <td colSpan={6} className="py-12 text-center text-zinc-500">
-                Немає створених промптів. Натисніть "Створити" щоб додати новий варіант для A/B тестування.
+              <td
+                colSpan={6}
+                className="py-12 text-center text-muted-foreground"
+              >
+                Немає створених промптів. Натисніть "Створити" щоб додати новий
+                варіант для A/B тестування.
               </td>
             </tr>
           )}

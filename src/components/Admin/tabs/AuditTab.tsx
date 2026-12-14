@@ -1,3 +1,4 @@
+import { LoadError } from "../ui";
 import { RefreshCw, Shield } from "lucide-react";
 import { AnimatedSection, EmptyState, PageGuide, TabLoader } from "../ui";
 import { AuditTable } from "./components/AuditTable";
@@ -5,17 +6,24 @@ import { AUDIT_GUIDE } from "./constants/guides";
 import { useAudit } from "./hooks/useAudit";
 
 export function AuditTab() {
-  const { data, loading, page, setPage, totalPages, reload } = useAudit();
+  const { failed, data, loading, page, setPage, totalPages, reload } =
+    useAudit();
 
   if (loading && !data) return <TabLoader />;
+  if (failed) return <LoadError retry={reload} />;
 
   return (
     <div className="space-y-6">
-      <AnimatedSection i={0} className="flex flex-wrap items-center justify-between gap-4">
+      <AnimatedSection
+        i={0}
+        className="flex flex-wrap items-center justify-between gap-4"
+      >
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-foreground">Audit Log</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-foreground">
+            Журнал дій
+          </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Всі дії адміністраторів · {data?.total ?? 0} записів
+            Дії адміністраторів · Записів — {data?.total ?? 0}
           </p>
         </div>
         <button
@@ -35,7 +43,7 @@ export function AuditTab() {
         {!data || data.entries.length === 0 ? (
           <EmptyState
             icon={Shield}
-            title="Audit log порожній"
+            title="Журнал порожній"
             description="Дії адміністраторів ще не записані"
           />
         ) : (

@@ -7,7 +7,7 @@ import { Badge, GlassCard } from "../../ui";
 function FeedbackIcon({ value }: { value: number }) {
   if (value === 1) return <ThumbsUp size={14} className="text-emerald-400" />;
   if (value === -1) return <ThumbsDown size={14} className="text-red-400" />;
-  return <span className="text-[10px] text-zinc-700">—</span>;
+  return <span className="text-[10px] text-muted-foreground">—</span>;
 }
 
 interface QueriesTableProps {
@@ -52,7 +52,7 @@ export function QueriesTable({
                   transition={{ delay: i * 0.02 }}
                   className="border-b border-border/40 transition-colors hover:bg-muted/50"
                 >
-                  <td className="px-3 py-2.5">
+                  <td data-label="Запит" className="px-3 py-2.5">
                     <div
                       className="font-medium text-foreground max-w-[200px] truncate"
                       title={q.query_text}
@@ -60,29 +60,44 @@ export function QueriesTable({
                       {q.query_text || q.query_hash}
                     </div>
                   </td>
-                  <td className="px-3 py-2.5">{q.language === "uk" ? "🇺🇦" : "🇬🇧"}</td>
-                  <td className="px-3 py-2.5 text-xs text-muted-foreground tabular-nums">
+                  <td data-label="Мова" className="px-3 py-2.5">
+                    {q.language === "uk" ? "UA" : "EN"}
+                  </td>
+                  <td
+                    data-label="Час"
+                    className="px-3 py-2.5 text-xs text-muted-foreground tabular-nums"
+                  >
                     {(q.response_ms / 1000).toFixed(1)}с
                   </td>
-                  <td className="px-3 py-2.5 text-xs text-muted-foreground tabular-nums">
+                  <td
+                    data-label="Джерел"
+                    className="px-3 py-2.5 text-xs text-muted-foreground tabular-nums"
+                  >
                     {q.sources_cnt}
                   </td>
-                  <td className="px-3 py-2.5">
+                  <td data-label="Відгук" className="px-3 py-2.5">
                     <div className="flex items-center gap-1.5">
                       <FeedbackIcon value={q.feedback} />
                       <span className="text-xs text-muted-foreground">
-                        {q.feedback === 1 ? "Добре" : q.feedback === -1 ? "Погано" : "Немає"}
+                        {q.feedback === 1
+                          ? "Добре"
+                          : q.feedback === -1
+                            ? "Погано"
+                            : "Немає"}
                       </span>
                     </div>
                   </td>
-                  <td className="px-3 py-2.5">
+                  <td data-label="Стан" className="px-3 py-2.5">
                     {q.is_blocked === 1 ? (
                       <Badge color="red">Заблоковано</Badge>
                     ) : (
-                      <Badge color="green">Чисто</Badge>
+                      <Badge color="green">Дозволено</Badge>
                     )}
                   </td>
-                  <td className="px-3 py-2.5 text-xs text-muted-foreground opacity-80">
+                  <td
+                    data-label="Дата"
+                    className="px-3 py-2.5 text-xs text-muted-foreground opacity-80"
+                  >
                     {new Date(q.created_at).toLocaleString("uk-UA")}
                   </td>
                 </motion.tr>
@@ -102,7 +117,7 @@ export function QueriesTable({
           >
             ← Назад
           </Button>
-          <span className="text-xs text-zinc-600">
+          <span className="text-xs text-muted-foreground">
             {page + 1} / {totalPages}
           </span>
           <Button
