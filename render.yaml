@@ -1,0 +1,55 @@
+# Render Blueprint for Kafedra.AI (Free tier: PostgreSQL + Go Backend + Astro Frontend)
+# Deploy via: Render Dashboard -> New -> Blueprint -> select this repository.
+
+databases:
+  - name: kafedra-postgres
+    plan: free
+    databaseName: chatbot
+    user: postgres
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: kafedra-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./apps/backend/Dockerfile
+    dockerContext: ./apps/backend
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kafedra-postgres
+          property: connectionString
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        value: https://kafedra-frontend.onrender.com
+      - key: COOKIE_SAME_SITE_NONE
+        value: "true"
+      - key: RATE_LIMIT_PER_MIN
+        value: "20"
+
+  - type: web
+    name: kafedra-frontend
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: node ./dist/server/entry.mjs
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: HOST
+        value: 0.0.0.0
+      - key: API_URL
+        fromService:
+          type: web
+          name: kafedra-backend
+          property: hostport
+      - key: PUBLIC_API_URL
+        value: https://kafedra-backend.onrender.com
+

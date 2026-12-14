@@ -14,10 +14,12 @@ export const ALL: APIRoute = async ({ request, params, url }) => {
   const expected = ["chat/stream", "feedback"].includes(path) ? "POST" : "GET";
   if (request.method !== expected)
     return new Response(null, { status: 405, headers: { Allow: expected } });
-  const base =
+  const rawBase = (
     getSecret("API_URL") ||
     import.meta.env.PUBLIC_API_URL ||
-    "http://127.0.0.1:8280";
+    "http://127.0.0.1:8280"
+  ).trim();
+  const base = /^https?:\/\//i.test(rawBase) ? rawBase : `http://${rawBase}`;
   try {
     const target = new URL(`/api/v1/${path}`, base);
     target.search = url.search;
